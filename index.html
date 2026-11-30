@@ -3303,6 +3303,16 @@ function hideSimManagerDrop() {
 // Utilisable aussi pour RECALCULER à l'affichage les anciens deals dont le champ
 // `salaire_annuel` a été figé avant ce correctif — il suffit de leur passer
 // (deal.brut, deal.nb_jours).
+// 25/11/2026 — Salaire annuel brut CONTRAT d'une simulation (base 21 j × 12), utilisé par le suivi des avenants
+// (colonnes Ancien / Nouveau salaire) : brut_contrat_annuel stocké par calc(), sinon recalcul brut × 21/nb_jours × 12.
+function _avSalaireContratFromSim(sim) {
+  if (!sim) return 0;
+  var bca = parseInt(sim.brut_contrat_annuel, 10) || 0;
+  if (bca > 0) return bca;
+  var brutMens = parseFloat(String(sim.brut || '').replace(/[^0-9.,]/g, '').replace(',', '.')) || 0;
+  var nj = parseInt(sim.nb_jours, 10) || 21;
+  return brutMens > 0 ? _computeSalaireAnnuelContrat(brutMens, nj) : 0;
+}
 function _computeSalaireAnnuelContrat(brutMens, nbJours) {
   var bm = parseFloat(brutMens) || 0;
   var nj = parseInt(nbJours, 10) || 0;
@@ -3912,8 +3922,8 @@ window.addEventListener('DOMContentLoaded', () => {
   // ═══ VERSION DE L'APP ═══
   // Repère visible (bandeau OneDrive) + console, pour vérifier que tous les postes
   // tournent bien sur la MÊME version. À incrémenter à chaque déploiement.
-  window.APP_VERSION = 'v2026.07.10b';
-  window.APP_BUILD = 2026071011;  // numéro monotone (comparaison de versions) — incrémenter à chaque déploiement
+  window.APP_VERSION = 'v2026.07.11d';
+  window.APP_BUILD = 2026071104;  // numéro monotone (comparaison de versions) — incrémenter à chaque déploiement
   // Notification de nouvelle version : détection DIRECTE du déploiement (ETag/Last-Modified
   // du fichier servi par Netlify) + repli OneDrive. Ne dépend plus qu'un autre poste "publie".
   try {
@@ -6607,11 +6617,12 @@ function saveHistorique(data, dest, email, consultantName) {
     frais_materiel: data.frais_materiel || '',
     // Frais détaillés (pour le tableau Suivi RH → Deals + analyses)
     // Sauvegardés depuis data.frais_tt etc. retournés par calc()
-    frais_tt: data.frais_tt || 0,
-    frais_ik: data.frais_ik || 0,
-    frais_repas: data.frais_repas || 0,
-    frais_transport: data.frais_transport || 0,
-    frais_telnet: data.frais_telnet || 0,
+    // 25/11/2026 : getSimData() renvoie ces montants dans frais_detail (jamais à plat) → ils étaient toujours à 0.
+    frais_tt: data.frais_tt || (data.frais_detail && data.frais_detail.tt) || 0,
+    frais_ik: data.frais_ik || (data.frais_detail && data.frais_detail.ik) || 0,
+    frais_repas: data.frais_repas || (data.frais_detail && data.frais_detail.repas) || 0,
+    frais_transport: data.frais_transport || (data.frais_detail && data.frais_detail.transport) || 0,
+    frais_telnet: data.frais_telnet || (data.frais_detail && data.frais_detail.telnet) || 0,
     // Charges TT détaillées et nb jours TT (pour fallback de calcul si frais_tt absent)
     jours_tt: (function(){ var el=document.getElementById('jours_tt'); return el ? (parseInt(el.value)||0) : 0; })(),
     tt_loyer: (function(){ var el=document.getElementById('tt_loyer'); return el ? (parseFloat(el.value)||0) : 0; })(),
@@ -18712,8 +18723,9 @@ function buildFraisMergedContent() {
 
   function mkItem(deal, fp, av, isExc, excGroup, fallbackName) {
     var prenomNom = deal ? ((deal.prenom||'') + ' ' + (deal.nom||'')).trim() : (fallbackName || '(inconnu)');
+    var nomKey = deal ? ((deal.nom||'') + ' ' + (deal.prenom||'')).trim() : (fallbackName || '');
     return {
-      deal: deal, fp: fp || null, av: av || null, isExceptionnel: isExc, excGroup: excGroup || null, prenomNom: prenomNom,
+      deal: deal, fp: fp || null, av: av || null, isExceptionnel: isExc, excGroup: excGroup || null, prenomNom: prenomNom, nomKey: nomKey,
       totalVal: fp ? computeFraisProTotal(fp) : 0,
       montantVal: av ? (parseFloat(av.montant) || 0) : 0
     };
@@ -18740,14 +18752,18 @@ function buildFraisMergedContent() {
     if (F.creches && (_fmNum(av && av.creches) > 0 ? 'Oui' : 'Non') !== F.creches) return false;
     if (F.exc === 'oui' && !it.isExceptionnel) return false;
     if (F.exc === 'non' && it.isExceptionnel) return false;
-    if (F.avec_frais && !(it.totalVal > 0)) return false;
-    if (F.avec_avantage && !(it.montantVal > 0)) return false;
+    // 25/11/2026 : les deux cases cochées = lignes avec frais OU avantage (avant : ET → lignes manquantes)
+    if (F.avec_frais && F.avec_avantage) { if (!(it.totalVal > 0) && !(it.montantVal > 0)) return false; }
+    else if (F.avec_frais && !(it.totalVal > 0)) return false;
+    else if (F.avec_avantage && !(it.montantVal > 0)) return false;
     return true;
   });
+  window._fraisMergedLast = { items: filteredItems, cfg: cfg, coef: coef, mois: mois };  // pour l'export Excel (filtres + tri appliqués)
 
   // ── Tri ──
   if (fraisMergedSort.col === 'nom') {
-    filteredItems.sort(function(a, b) { var r = (a.prenomNom || '').localeCompare(b.prenomNom || '', 'fr', { sensitivity: 'base' }); return fraisMergedSort.dir === 'desc' ? -r : r; });
+    // 25/11/2026 : ordre alphabétique sur le NOM de famille puis le prénom
+    filteredItems.sort(function(a, b) { var r = (a.nomKey || a.prenomNom || '').localeCompare(b.nomKey || b.prenomNom || '', 'fr', { sensitivity: 'base' }); return fraisMergedSort.dir === 'desc' ? -r : r; });
   } else if (fraisMergedSort.col === 'total') {
     filteredItems.sort(function(a, b) { var r = a.totalVal - b.totalVal; return fraisMergedSort.dir === 'desc' ? -r : r; });
   } else if (fraisMergedSort.col === 'montant') {
@@ -18835,7 +18851,8 @@ function buildFraisMergedContent() {
     +     '<option value="oui"' + (F.exc === 'oui' ? ' selected' : '') + '>Lignes exceptionnelles seulement</option>'
     +     '<option value="non"' + (F.exc === 'non' ? ' selected' : '') + '>Lignes standard seulement</option>'
     +   '</select>'
-    +   (filtersActive ? '<button onclick="resetFraisMergedFilters()" style="margin-left:auto;padding:5px 12px;background:#fff;color:#E24B4A;border:1.5px solid #F5B5B5;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;">✕ Réinitialiser</button>' : '')
+    +   '<button onclick="exportFraisMergedExcel()" title="Exporte les lignes affichées (filtres et tri appliqués) en Excel" style="margin-left:auto;padding:5px 12px;background:#F0FAF4;color:#0F5132;border:1.5px solid #9FE1CB;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;">📥 Export Excel (' + filteredItems.length + ')</button>'
+    +   (filtersActive ? '<button onclick="resetFraisMergedFilters()" style="margin-left:8px;padding:5px 12px;background:#fff;color:#E24B4A;border:1.5px solid #F5B5B5;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;">✕ Réinitialiser</button>' : '')
     + '</div>'
     + '<div style="background:#fff;border-radius:10px;overflow:hidden;border:1px solid #E4E0FA;overflow-x:auto;">'
     +   '<table id="frais-merged-table" class="frais-merged-table" style="width:100%;border-collapse:collapse;font-size:12px;min-width:2050px;">'
@@ -18928,6 +18945,37 @@ function buildFraisDashboard(coef) {
     + '</div>';
 }
 
+// 25/11/2026 — Export Excel du tableau Frais / Avantages : EXACTEMENT les lignes affichées (filtres + tri + recherche + mois)
+function exportFraisMergedExcel() {
+  var L = window._fraisMergedLast;
+  if (!L || !L.items) { alert('Affichez d’abord le tableau.'); return; }
+  if (typeof XLSX === 'undefined') { alert('Librairie Excel non chargée : rechargez la page (F5) puis réessayez.'); return; }
+  var coef = L.coef, mois = L.mois, enfCol = _avantagesEnfantsColInfo();
+  var n = function(v){ var x = parseFloat(String(v == null ? '' : v).replace(',', '.')); return isNaN(x) ? 0 : x; };
+  var head = ['Prénom', 'Nom', 'Client', 'Commercial', 'Ligne', 'Frais montant 1 (€)', 'Frais montant 2 (€)', 'Frais montant 3 (€)', 'Frais total (€)', 'Frais ajustement (÷' + coef + ')']
+    .concat(enfCol ? [enfCol.label.replace('&lt;', '<')] : [])
+    .concat(['Type d’avantage', 'Avantage montant (€)', 'Avantage ajustement (÷' + coef + ')', 'Wellpass (€)', 'Crèches (€)', 'Chargement Swile', 'Ajustement BP', 'Commentaire']);
+  var aoa = [head];
+  L.items.forEach(function(it) {
+    var d = it.deal, fp = it.fp, av = it.av;
+    var prenom = d ? (d.prenom || '') : '', nom = d ? (d.nom || '') : (it.prenomNom || '');
+    var total = it.totalVal || 0, montant = it.montantVal || 0;
+    var row = [prenom, nom, d ? (d.entreprise || '') : '', d ? (d.commercial || '') : '', it.isExceptionnel ? 'Exceptionnelle' : 'Standard',
+      fp ? n(fp.montant_1) : 0, fp ? n(fp.montant_2) : 0, fp ? n(fp.montant_3) : 0, Math.round(total * 100) / 100, coef > 0 ? Math.round(total / coef * 100) / 100 : 0];
+    if (enfCol) { var nE = d ? _dealEnfantsInRange(d, enfCol.min, enfCol.max) : null; row.push(nE === null ? '' : nE); }
+    row = row.concat([av ? (av.type_avantage || '') : '', Math.round(montant * 100) / 100, av ? n(av.montant_ajustement) : 0, _fmNum(av && av.wellpass), _fmNum(av && av.creches), (av && av.chargement_swile) || 'Non', _fmBpValue(fp, av) || '', _fmCommentValue(fp, av) || '']);
+    aoa.push(row);
+  });
+  var ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = head.map(function(h, i){ return { wch: i === 2 || i === head.length - 1 ? 32 : (i === 0 || i === 1 ? 18 : 14) }; });
+  ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: aoa.length - 1, c: head.length - 1 } }) };
+  var wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Frais et avantages');
+  // Feuille Filtres : mémoire de ce qui a été appliqué
+  var F = fraisMergedFilters, fl = [['Mois', mois], ['Lignes exportées', L.items.length], ['Recherche', fraisMergedSearch || ''], ['Type d’avantage', F.type || 'tous'], ['Bulletin paie', F.bp || 'tous'], ['Swile', F.swile || 'tous'], ['Wellpass', F.wellpass || 'tous'], ['Crèches', F.creches || 'tous'], ['Lignes exceptionnelles', F.exc || 'toutes'], ['Avec frais', F.avec_frais ? 'oui' : 'non'], ['Avec avantage', F.avec_avantage ? 'oui' : 'non'], ['Tri', fraisMergedSort.col ? (fraisMergedSort.col + ' ' + fraisMergedSort.dir) : 'aucun'], ['Exporté le', new Date().toLocaleString('fr-FR')]];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(fl), 'Filtres appliqués');
+  XLSX.writeFile(wb, 'Frais_avantages_' + mois + '.xlsx');
+}
 function buildFraisMergedRow(it, cfg, coef) {
   var deal = it.deal, fp = it.fp, av = it.av, isExc = it.isExceptionnel;
   var dealId = deal ? deal.id : ((fp && fp.deal_id) || (av && av.deal_id) || 0);
@@ -20761,7 +20809,7 @@ function buildAvenantsContent() {
       if (a._changed && a._changed[field]) {
         isChanged = true;
         oldValDisplay = (a._old && a._old[field] !== undefined) ? a._old[field] : '?';
-      } else if (oldFraisCmp && freshFrais && String(oldFraisCmp[field]||'') !== String(freshFrais[field]||'')) {
+      } else if (oldFraisCmp && freshFrais && _avFieldChanged(oldFraisCmp, freshFrais, field)) {
         isChanged = true;
         oldValDisplay = oldFraisCmp[field] || '—';
       }
@@ -20850,7 +20898,7 @@ function buildAvenantsContent() {
       + '<td>' + (a.type_contrat || '—') + '</td>'
       + '<td style="text-align:right;">' + val('tjm') + '</td>'
       + '<td style="text-align:right;">' + (function(){ var _f = a.fg || (_fd && (_fd.fg_reel || _fd.frais_gestion)) || (_fs && (_fs.fg_reel || _fs.marge)) || ''; return _f ? (_f + ' %') : '—'; })() + '</td>'
-      + '<td style="text-align:right;color:#9E94C4;">' + _fmtAvEur(a.ancien_salaire) + '</td>'
+      + '<td style="text-align:right;color:#9E94C4;">' + _fmtAvEur((oldFraisCmp && oldFraisCmp.new_salaire_annuel) ? oldFraisCmp.new_salaire_annuel : a.ancien_salaire) + '</td>'
       + '<td style="text-align:right;font-weight:700;">' + valEur('new_salaire_annuel') + '</td>'
       + '<td>' + val('changement_frais') + '</td>'
       + '<td style="text-align:right;">' + (fraisEur ? fraisEur.swile : val('swile_tr')) + '</td>'
@@ -21309,6 +21357,8 @@ function confirmProlongationSimple(dealId) {
   var _prAvId = 'av_' + Date.now() + '_' + Math.floor(Math.random()*9999);
   var _prToday = new Date().toISOString().slice(0,10);
   try {
+    // 25/11/2026 : salaire annuel brut CONTRAT des conditions en vigueur (dernier avenant avec simu, sinon simu du placement)
+    var _prSalContrat = (function(){ try { var _h = getHistory(); var _la = (typeof _avLastSimAvenant === 'function') ? _avLastSimAvenant(deal) : null; var _sm = _la ? _h.find(function(x){ return String(x.timestamp) === String(_la.sim_ts); }) : null; if (!_sm && deal.sim_ts) _sm = _h.find(function(x){ return x.timestamp === deal.sim_ts; }); return _avSalaireContratFromSim(_sm) || ''; } catch(e) { return ''; } })();
     var _prAv = {
       id: _prAvId, deal_id: deal.id, sim_ts: deal.sim_ts || null, mode: 'prolongation',
       date_demande: _prToday, date_avenant: _prToday,
@@ -21320,7 +21370,7 @@ function confirmProlongationSimple(dealId) {
       client: deal.entreprise || '', manager: deal.manager || '', poste: deal.poste || '',
       lieu_mission: deal.lieu_mission || deal.adresse_exec || '',
       tjm: deal.tjm || '', tjm_actuel: deal.tjm || '',
-      ancien_salaire: deal.salaire_annuel || '', new_salaire_annuel: deal.salaire_annuel || '',
+      ancien_salaire: _prSalContrat || deal.salaire_annuel || '', new_salaire_annuel: _prSalContrat || deal.salaire_annuel || '',
       changement_frais: 'Non', _changed: {}, _old: {},
       etat_avenant_cdt: '', etat_av_cdps: '', avenant_cdt_signe: '', avenant_cdps_signe: '', modif_laya: '',
       commentaires: comment,
@@ -21628,7 +21678,7 @@ function _avmOnSimChange() {
       try {
         var deal = window._avmDeal || null;
         var nf = (typeof _avExtractFraisFromSim === 'function') ? _avExtractFraisFromSim(s) : null;
-        var nouveauSal = nf ? nf.new_salaire_annuel : (s.brut || '');
+        var nouveauSal = nf ? nf.new_salaire_annuel : (_avSalaireContratFromSim(s) || '');
         var ancienSal = '';
         if (deal && nf && typeof _avCompareWithPlacement === 'function') {
           var cmp = _avCompareWithPlacement(nf, deal);
@@ -21718,7 +21768,7 @@ function confirmAvenantMission(dealId) {
     // Valeurs de référence (figées — le deal n'est PAS modifié)
     tjm_actuel: deal.tjm || '',
     tjm: newFraisAvm ? (newFraisAvm.tjm || '') : (sim ? (sim.tjm || '') : (fTjmManu || '')),  // simu si attachée, sinon saisie manuelle
-    new_salaire_annuel: newFraisAvm ? (newFraisAvm.new_salaire_annuel || '') : (sim ? (sim.brut || '') : (fNouveauSal || '')),
+    new_salaire_annuel: newFraisAvm ? (newFraisAvm.new_salaire_annuel || '') : (sim ? (_avSalaireContratFromSim(sim) || '') : (fNouveauSal || '')),
     // ── Champs alignés sur les avenants de prolongation (saisis dans le formulaire ou déduits) ──
     motif: types.join(' + '),            // popup « Type d'avenant » (cases cochées) → colonne Motif
     cdps_seven_client: fCdps || '',
@@ -22285,7 +22335,7 @@ function savePlacementAsMissionParallele() {
     manager: manager,
     poste: poste,
     tjm: tjm,
-    new_salaire_annuel: sim ? (sim.brut || '') : '',
+    new_salaire_annuel: sim ? (_avSalaireContratFromSim(sim) || '') : '',
     mission_origine_client: originDeal.entreprise || '',
     mission_origine_poste: originDeal.poste || '',
     etat_avenant_cdt: '',
@@ -22677,19 +22727,29 @@ function _avExtractFraisFromSim(sim) {
     if (pfr && pfr.value) forfaitJournalier = parseFloat(pfr.value) || 21.40;
   } catch(e) {}
 
-  // Libellés Swile/TR
+  // 25/11/2026 — montants mensuels de frais enregistrés dans la simulation (frais_* à plat, sinon frais_detail), sinon null (ancienne simu)
+  var _fd = sim.frais_detail || {};
+  var _amt = function(flat, det) { var v = parseFloat(String(sim[flat] != null ? sim[flat] : '').replace(',', '.')); if (!(v > 0)) v = parseFloat(_fd[det]) || 0; return v > 0 ? Math.round(v * 100) / 100 : null; };
+  var _nbJ = parseInt(_resolve('nb_jours'), 10) || 0;
+  var _eur = function(v) { return v.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €'; };
+  var _perJour = function(mois) { return (_nbJ > 0 && mois != null) ? Math.round(mois / _nbJ * 100) / 100 : null; };
+  var amtRepas = _amt('frais_repas', 'repas'), amtIk = _amt('frais_ik', 'ik'), amtTt = _amt('frais_tt', 'tt'), amtTrans = _amt('frais_transport', 'transport');
+  var fraisAmt = { swile_tr: null, forfait_repas: null, ind_km: amtIk, transport_commun: amtTrans, teletravail: amtTt, tel_internet: null, grand_deplacement: null };
+
+  // Libellés Swile/TR — avec montant par jour (figé dans la simu) quand il est connu
   var swileLbl = 'Non';
-  if (repas === 'Swile' || repasUp === 'SWILE') swileLbl = 'Swile';
+  if (repas === 'Swile' || repasUp === 'SWILE') { swileLbl = 'Swile'; fraisAmt.swile_tr = amtRepas; var _sj = _perJour(amtRepas); if (_sj) swileLbl += ' · ' + _eur(_sj) + '/jour (' + _eur(amtRepas) + '/mois)'; }
   else if (repas === 'Reel' || repasUp === 'REEL') swileLbl = 'Réel';
 
-  // Libellé Forfait repas (montant journalier × forfait)
+  // Libellé Forfait repas : montant journalier figé dans la simu, sinon barème courant
   var forfaitLbl = 'Non';
   if (repas === 'Forfait' || repasUp === 'FORFAIT') {
-    forfaitLbl = forfaitJournalier.toFixed(2).replace('.', ',') + ' €/jour';
+    fraisAmt.forfait_repas = amtRepas; var _fj = _perJour(amtRepas);
+    forfaitLbl = (_fj ? _eur(_fj) : forfaitJournalier.toFixed(2).replace('.', ',') + ' €') + '/jour' + (amtRepas ? ' (' + _eur(amtRepas) + '/mois)' : '');
   }
 
-  // Indemnité km (km aller, multiplié par 2 pour aller-retour, à titre informatif)
-  var kmLbl = km > 0 ? (km + ' km aller') : 'Non';
+  // Indemnité km : km aller + montant mensuel calculé quand il est connu
+  var kmLbl = km > 0 ? (km + ' km aller' + (amtIk ? ' · ' + _eur(amtIk) + '/mois' : '')) : 'Non';
 
   // Transport en commun (abonnement)
   var transLbl = trans > 0 ? (trans.toLocaleString('fr-FR') + ' €/mois') : 'Non';
@@ -22722,6 +22782,7 @@ function _avExtractFraisFromSim(sim) {
     ? _formatGDLieuLabel(gdLieu, gdPersoMontant)
     : (gdLieu || '');
   var gdLbl = (repasUp === 'GD') ? ('Oui' + (_gdReadable ? ' (' + _gdReadable + ')' : '')) : 'Non';
+  if (repasUp === 'GD') { fraisAmt.grand_deplacement = amtRepas; var _gj = _perJour(amtRepas); if (_gj) gdLbl += ' · ' + _eur(_gj) + '/jour (' + _eur(amtRepas) + '/mois)'; }
 
   // CP / RTT / mutuelle / frais de gestion (rubriques ajoutées à la comparaison)
   var _cpRaw = (_resolve('cp') || '').toString();
@@ -22735,7 +22796,7 @@ function _avExtractFraisFromSim(sim) {
 
   return {
     tjm: sim.tjm ? String(sim.tjm) : '',
-    new_salaire_annuel: brutMens > 0 ? Math.round(brutMens * 12) : null,
+    new_salaire_annuel: (function(){ var _sc = _avSalaireContratFromSim(sim); return _sc > 0 ? _sc : null; })(),  // 25/11/2026 : salaire annuel brut CONTRAT (21 j × 12)
     cp: cpLbl,
     rtt: rttLbl,
     mutuelle: mutLbl,
@@ -22747,6 +22808,17 @@ function _avExtractFraisFromSim(sim) {
     teletravail: ttLbl,
     tel_internet: telnetLbl,
     grand_deplacement: gdLbl,
+    // 25/11/2026 — libellés SANS montant (comparaison tolérante avec les anciennes simus qui n'ont pas de montants) + montants mensuels
+    _lblRaw: {
+      swile_tr: (repas === 'Swile' || repasUp === 'SWILE') ? 'Swile' : ((repas === 'Reel' || repasUp === 'REEL') ? 'Réel' : 'Non'),
+      forfait_repas: (repas === 'Forfait' || repasUp === 'FORFAIT') ? 'Forfait' : 'Non',
+      ind_km: km > 0 ? (km + ' km aller') : 'Non',
+      transport_commun: transLbl,
+      teletravail: tt ? 'Oui' : 'Non',
+      tel_internet: telnetLbl,
+      grand_deplacement: (repasUp === 'GD') ? ('Oui' + (_gdReadable ? ' (' + _gdReadable + ')' : '')) : 'Non'
+    },
+    _amt: fraisAmt,
     // Valeurs brutes pour comparaisons fines
     _raw: {
       tjm: sim.tjm ? parseFloat(String(sim.tjm).replace(',','.')) : 0,
@@ -22777,6 +22849,17 @@ function _avLastSimAvenant(deal) {
   list.sort(function(x, y){ var sx = x.created_at || 0, sy = y.created_at || 0; if (sx !== sy) return sy - sx; return String(y.date_avenant || y.date_demande || '').localeCompare(String(x.date_avenant || x.date_demande || '')); });
   return list[0];
 }
+// 25/11/2026 — un champ de frais est « modifié » si sa nature change (libellé sans montant) OU si les deux montants sont connus et diffèrent.
+// Une ancienne simu sans montant comparée à une nouvelle avec montant n'est PAS signalée comme modifiée (sinon faux positifs partout).
+function _avFieldChanged(oldF, newF, field) {
+  if (!oldF || !newF) return String((oldF || {})[field] || '') !== String((newF || {})[field] || '');
+  if (oldF._lblRaw && newF._lblRaw && (field in oldF._lblRaw)) {
+    if (String(oldF._lblRaw[field] || '') !== String(newF._lblRaw[field] || '')) return true;
+    var a = oldF._amt ? oldF._amt[field] : null, b = newF._amt ? newF._amt[field] : null;
+    return (a != null && b != null) ? Math.abs(a - b) > 0.005 : false;
+  }
+  return String(oldF[field] || '') !== String(newF[field] || '');
+}
 function _avCompareWithPlacement(newFrais, deal) {
   // Base « avant » = conditions EN VIGUEUR : simulation du dernier avenant (nouvelle simulation / prolongation avec simu),
   // sinon la simulation d'origine du placement. (Avant le 27/10/2026 : toujours la simu d'origine → comparatif faux dès le 2ème avenant.)
@@ -22793,8 +22876,8 @@ function _avCompareWithPlacement(newFrais, deal) {
   ['tjm','new_salaire_annuel','cp','rtt','mutuelle','frais_gestion','swile_tr','forfait_repas','ind_km','transport_commun','teletravail','tel_internet','grand_deplacement'].forEach(function(field){
     var oldV = oldFrais[field];
     var newV = newFrais[field];
-    // Comparaison stricte mais tolérante (string vs number)
-    var same = (String(oldV||'') === String(newV||''));
+    // Comparaison stricte mais tolérante (string vs number) ; frais : nature + montants (25/11/2026)
+    var same = !_avFieldChanged(oldFrais, newFrais, field);
     if (!same) {
       changed[field] = true;
       oldValues[field] = oldV;
@@ -34983,6 +35066,57 @@ function _pcKV(label, value, color) {
 }
 
 // ── Historique chronologique d'un placement : original + prolongations + avenants ──
+// 25/11/2026 — Historique du placement (fiche candidat) : TJM de chaque avenant + bloc « Détail » dépliable
+// (conditions de l'avenant, modifications en rouge avec l'ancienne valeur). Le TJM d'origine de la carte n'est pas touché.
+function _candAvenantDetail(h) {
+  var out = { tjm: '', detail: '' };
+  if (!h || !h.avenant_id || typeof getAvenants !== 'function') return out;
+  var a = null; try { a = getAvenants().find(function(x){ return x && x.id === h.avenant_id; }) || null; } catch(e) {}
+  if (!a) return out;
+  var byTs = (typeof _simIndex === 'function') ? _simIndex().byTs : {};
+  var simNew = (a.sim_ts != null && a.sim_ts !== '') ? (byTs[String(a.sim_ts)] || null) : null;
+  var simOld = (h.ancien_sim_ts != null && h.ancien_sim_ts !== '' && String(h.ancien_sim_ts) !== String(a.sim_ts)) ? (byTs[String(h.ancien_sim_ts)] || null) : null;
+  var nf = simNew ? _avExtractFraisFromSim(simNew) : null;
+  var of = simOld ? _avExtractFraisFromSim(simOld) : null;
+  var esc = function(v){ return String(v == null ? '' : v).replace(/</g, '&lt;'); };
+  var eur = function(v){ var n = parseFloat(String(v == null ? '' : v).replace(/[^0-9.,-]/g, '').replace(',', '.')); return isNaN(n) ? '' : n.toLocaleString('fr-FR') + ' €'; };
+  // TJM : simu de l'avenant, sinon valeur stockée ; ancien : simu précédente, sinon tjm_actuel stocké
+  var tjmNew = (nf && nf.tjm) ? nf.tjm : (a.tjm || '');
+  var tjmOld = (of && of.tjm) ? of.tjm : (a.tjm_actuel || '');
+  var tjmChanged = tjmNew && tjmOld && parseFloat(String(tjmNew).replace(',', '.')) !== parseFloat(String(tjmOld).replace(',', '.'));
+  if (tjmNew) out.tjm = '<span style="font-size:11px;font-weight:700;color:' + (tjmChanged ? '#A8322A' : '#7343EE') + ';white-space:nowrap;">TJM ' + (tjmChanged ? '<span style="color:#9E94C4;text-decoration:line-through;font-weight:600;">' + esc(tjmOld) + '</span> → ' : '') + esc(tjmNew) + ' €/j</span>';
+  // Lignes du détail : [libellé, nouvelle valeur, ancienne valeur, modifié ?]
+  var rows = [];
+  var push = function(label, v, o, chg){ if (v === '' || v == null) return; rows.push([label, v, o, !!chg]); };
+  push('Type', (a.type_avenant || '') + (a.motif && a.motif !== a.type_avenant ? ' · ' + a.motif : ''));
+  push('CDPS', a.cdps_seven_client);
+  if (a.mode === 'nouveau_client' || a.mode === 'mission_parallele') push('Client', [a.client, a.manager].filter(Boolean).join(' · '));
+  push('Période', (a.date_debut || a.date_fin) ? ('Du ' + (a.date_debut ? _fmtAvDate(a.date_debut) : '—') + ' au ' + (a.date_fin ? _fmtAvDate(a.date_fin) : '—')) : '');
+  push('Contrat', a.type_contrat);
+  push('TJM', tjmNew ? tjmNew + ' €/j' : '', tjmOld ? tjmOld + ' €/j' : '', tjmChanged);
+  var salNew = (nf && nf.new_salaire_annuel) ? nf.new_salaire_annuel : a.new_salaire_annuel;
+  var salOld = (of && of.new_salaire_annuel) ? of.new_salaire_annuel : a.ancien_salaire;
+  push('Salaire annuel brut contrat', eur(salNew), eur(salOld), salNew && salOld && Math.round(parseFloat(salNew)) !== Math.round(parseFloat(salOld)));
+  [['frais_gestion', 'Frais de gestion'], ['cp', 'Congés payés'], ['rtt', 'RTT'], ['mutuelle', 'Mutuelle'], ['swile_tr', 'Swile / TR'], ['forfait_repas', 'Forfait repas'], ['ind_km', 'Indemnité km'], ['transport_commun', 'Transport commun'], ['teletravail', 'Télétravail'], ['tel_internet', 'Tel / internet'], ['grand_deplacement', 'Grand déplacement']].forEach(function(f){
+    var v = nf ? nf[f[0]] : a[f[0]]; var o = of ? of[f[0]] : (a._old && a._old[f[0]] !== undefined ? a._old[f[0]] : '');
+    var chg = (nf && of) ? _avFieldChanged(of, nf, f[0]) : !!(a._changed && a._changed[f[0]]);
+    if (v === undefined || v === null || v === '' || v === '—') return;
+    if (!chg && (v === 'Non')) return;  // frais absents et inchangés : on n'encombre pas
+    push(f[1], v, o, chg);
+  });
+  if (a.commentaires) push('Commentaire', a.commentaires);
+  if (!rows.length) return out;
+  var body = rows.map(function(r){
+    return '<div style="display:flex;gap:6px;font-size:10.5px;line-height:1.5;">'
+      + '<span style="color:#9E94C4;min-width:150px;flex-shrink:0;">' + esc(r[0]) + '</span>'
+      + '<span style="color:' + (r[3] ? '#A8322A' : '#1A1033') + ';font-weight:600;">' + esc(r[1]) + (r[3] && r[2] ? ' <span style="color:#9E94C4;text-decoration:line-through;font-weight:500;">(était : ' + esc(r[2]) + ')</span>' : '') + '</span>'
+      + '</div>';
+  }).join('');
+  var id = 'avd_' + String(a.id).replace(/[^a-zA-Z0-9_]/g, '');
+  out.detail = '<button onclick="event.stopPropagation();var el=document.getElementById(\'' + id + '\');var ar=document.getElementById(\'' + id + '_arrow\');if(el.style.display===\'none\'){el.style.display=\'block\';ar.textContent=\'▼\';}else{el.style.display=\'none\';ar.textContent=\'▶\';}" style="background:none;border:none;padding:0;margin-top:2px;font-size:10.5px;font-weight:700;color:#7343EE;cursor:pointer;font-family:inherit;"><span id="' + id + '_arrow">▶</span> Détail</button>'
+    + '<div id="' + id + '" style="display:none;background:#fff;border:1px solid #E4E0FA;border-radius:6px;padding:6px 9px;margin:4px 0 2px;">' + body + '</div>';
+  return out;
+}
 function _renderPlacementHistory(deal) {
   var hist = Array.isArray(deal.historique_prolongations) ? deal.historique_prolongations : [];
   hist = hist.filter(function(h){ return !(h && h.avenant_id && typeof isTombstoned === 'function' && isTombstoned('avenants', h.avenant_id)); });
@@ -35093,6 +35227,7 @@ function _renderPlacementHistory(deal) {
     if (t.sim_ts) {
       simBtn = '<button onclick="event.stopPropagation();closeCandFiche();setTimeout(function(){openSimFromDeal(' + t.sim_ts + ');},120);" title="Ouvrir cette simulation" style="margin-left:6px;padding:2px 7px;background:#fff;color:#7343EE;border:1.5px solid #D9CFFA;border-radius:5px;font-size:10px;font-weight:700;cursor:pointer;font-family:inherit;">📊 Voir simu</button>';
     }
+    var _avd = (t._raw && t._raw.avenant_id) ? _candAvenantDetail(t._raw) : { tjm: '', detail: '' };
     return '<div style="display:flex;align-items:flex-start;gap:8px;padding:5px 0;">'
       + '<div style="display:flex;flex-direction:column;align-items:center;flex-shrink:0;">'
       +   '<div style="width:22px;height:22px;border-radius:50%;background:' + t.bg + ';border:1.5px solid ' + t.color + ';display:flex;align-items:center;justify-content:center;font-size:11px;flex-shrink:0;">' + t.icon + '</div>'
@@ -35102,9 +35237,11 @@ function _renderPlacementHistory(deal) {
       +   '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">'
       +     '<span style="font-size:11px;font-weight:700;color:' + t.color + ';">' + t.label + '</span>'
       +     '<span style="font-size:10.5px;color:#9E94C4;">' + fmtDate(t.date) + '</span>'
+      +     (_avd.tjm ? '<span style="margin-left:4px;">' + _avd.tjm + '</span>' : '')
       +     simBtn
       +   '</div>'
       + (t.detail ? '<div style="font-size:10.5px;color:#6B5E9C;margin-top:2px;line-height:1.4;">' + t.detail + '</div>' : '')
+      + _avd.detail
       + '</div>'
       + '</div>';
   }).join('');
