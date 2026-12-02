@@ -1153,7 +1153,8 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); co
             <label style="font-size:11px;color:var(--muted);min-height:18px;">Frais Seven Affiché (%)</label>
             <input type="number" id="marge_affichee" min="0" max="100" step="0.5" placeholder="" style="color:#7343EE;">
           </div>
-          <div class="field">
+          <!-- 02/12/2026 : champ « Frais Gestion RÉEL » retiré du simulateur à la demande de Norman (les deals existants gardent leur fg_reel) -->
+          <div class="field" style="display:none;">
             <label title="% RÉEL de marge — fait foi pour les commissions et les tableaux de deals. Laisser vide si identique aux Frais Gestion Seven." style="font-size:11px;color:#0F5132;min-height:18px;font-weight:700;">Frais Gestion RÉEL (%)</label>
             <input type="number" id="fg_reel" min="0" max="100" step="0.1" placeholder="= Seven si vide" title="% réel de marge (référence commissions / tableau deals). Les Frais Gestion Seven servent uniquement au calcul de la simulation." style="color:#0F5132;border-color:#9FE1CB;background:#F6FDF9;">
           </div>
@@ -3457,7 +3458,9 @@ function calc() {
   // === NET ===
   // ICP non déduite du net : elle est financée via le BRUT réduit par le solveur
   const net_avant_impot = Math.round((BRUT - TOTAL_SAL) * 100) / 100;
-  const impot = Math.round(net_avant_impot * TAUX_IMPOT * 100) / 100;
+  // 02/12/2026 : net imposable = net avant impôt + CSG/CRDS non déductible + part patronale mutuelle ; le PAS se calcule dessus
+  const net_imposable = Math.round((net_avant_impot + crds + mut_pat) * 100) / 100;
+  const impot = Math.round(net_imposable * TAUX_IMPOT * 100) / 100;
   const net_apres_impot = net_avant_impot - impot;
   const net_a_payer = Math.round((net_apres_impot + TOTAL_FRAIS) * 100) / 100;
   const taux_restitution = facturation > 0 ? net_a_payer / facturation : 0;
@@ -3485,6 +3488,7 @@ function calc() {
   document.getElementById('r-net-payer').textContent = fmt(net_a_payer, 2);
   document.getElementById('r-taux-restitution').textContent = `Taux de restitution : ${pct(taux_restitution)}`;
   document.getElementById('r-net-brut').textContent = fmt(net_avant_impot, 2);
+  (function(){ var e = document.getElementById('r-net-imposable'); if (!e) { e = document.createElement('span'); e.id = 'r-net-imposable'; e.style.display = 'none'; document.body.appendChild(e); } e.textContent = fmt(net_imposable, 2); })();  // 02/12/2026
   document.getElementById('r-frais-total').textContent = fmt(TOTAL_FRAIS, 2);
   document.getElementById('r-net-apres').textContent = fmt(net_apres_impot, 2);
   document.getElementById('r-facturation').textContent = fmt(facturation, 2);
@@ -3596,31 +3600,31 @@ function calc() {
   const patRows = [
     ['Maladie régime général', BRUT, p('p_mal'), BRUT * p('p_mal')],
     ['Complément maladie', BRUT, p('p_mal_compl'), BRUT > 2.5*SMIC ? BRUT * p('p_mal_compl') : 0],
-    ['AT/MP', BRUT, p('p_at')/100, at_pat],
-    ['Prévoyance cadre TA', T_A, p('p_prev_ta')/100, prev_ta_pat],
-    ['Prévoyance cadre TB', T_B, p('p_prev_tb')/100, prev_tb_pat],
+    ['AT/MP', BRUT, p('p_at'), at_pat],
+    ['Prévoyance cadre TA', T_A, p('p_prev_ta'), prev_ta_pat],
+    ['Prévoyance cadre TB', T_B, p('p_prev_tb'), prev_tb_pat],
     MUTUELLE !== 'renoncement' ? ['Mutuelle patronale', PMSS, null, mut_pat] : null,
-    ['Vieillesse plafonnée', T_A, p('p_vieux_plaf')/100, vieux_plaf_pat],
-    ['Vieillesse déplafonnée', BRUT, p('p_vieux_dep')/100, vieux_dep_pat],
-    ['Retraite AGIRC-ARRCO T1', T_A, p('p_ret1')/100, ret1_pat],
-    ['CEG T1', T_A, p('p_ceg1')/100, ceg1_pat],
-    ['CET T1', PMSS, p('p_cet1')/100, cet1_pat],
-    T_B > 0 ? ['Retraite AGIRC-ARRCO T2', T_B, p('p_ret2')/100, ret2_pat] : null,
-    T_B > 0 ? ['CEG T2', T_B, p('p_ceg2')/100, ceg2_pat] : null,
-    T_B > 0 ? ['CET T2', T_B, p('p_cet2')/100, cet2_pat] : null,
-    ['Allocations familiales', BRUT, p('p_af')/100, af_pat],
-    BRUT > 3.5*SMIC ? ['Compl. alloc. familiales', BRUT, p('p_af_compl')/100, af_compl_pat] : null,
-    ['Chômage TA', T_A, p('p_chom')/100, chom_ta_pat],
-    T_B > 0 ? ['Chômage TB', T_B, p('p_chom')/100, chom_tb_pat] : null,
-    ['AGS', BRUT, p('p_ags')/100, ags_pat],
-    ['APEC', BRUT, p('p_apec_pat')/100, apec_pat],
-    ['Versement mobilité', BRUT, p('p_mobilite')/100, mobilite_pat],
-    ['FNAL', T_A, p('p_fnal')/100, fnal_pat],
-    ['Médecine du travail', T_A, p('p_med')/100, med_pat],
-    ['CSA', BRUT, p('p_csa')/100, csa_pat],
-    ['Formation / Taxe apprent.', BRUT, p('p_formation')/100, formation_pat],
-    ['Paritarisme', BRUT, p('p_parit')/100, parit_pat],
-    ['Contrib. syndicale', BRUT, p('p_synd')/100, synd_pat],
+    ['Vieillesse plafonnée', T_A, p('p_vieux_plaf'), vieux_plaf_pat],
+    ['Vieillesse déplafonnée', BRUT, p('p_vieux_dep'), vieux_dep_pat],
+    ['Retraite AGIRC-ARRCO T1', T_A, p('p_ret1'), ret1_pat],
+    ['CEG T1', T_A, p('p_ceg1'), ceg1_pat],
+    ['CET T1', PMSS, p('p_cet1'), cet1_pat],
+    T_B > 0 ? ['Retraite AGIRC-ARRCO T2', T_B, p('p_ret2'), ret2_pat] : null,
+    T_B > 0 ? ['CEG T2', T_B, p('p_ceg2'), ceg2_pat] : null,
+    T_B > 0 ? ['CET T2', T_B, p('p_cet2'), cet2_pat] : null,
+    ['Allocations familiales', BRUT, p('p_af'), af_pat],
+    BRUT > 3.5*SMIC ? ['Compl. alloc. familiales', BRUT, p('p_af_compl'), af_compl_pat] : null,
+    ['Chômage TA', T_A, p('p_chom'), chom_ta_pat],
+    T_B > 0 ? ['Chômage TB', T_B, p('p_chom'), chom_tb_pat] : null,
+    ['AGS', BRUT, p('p_ags'), ags_pat],
+    ['APEC', BRUT, p('p_apec_pat'), apec_pat],
+    ['Versement mobilité', BRUT, p('p_mobilite'), mobilite_pat],
+    ['FNAL', T_A, p('p_fnal'), fnal_pat],
+    ['Médecine du travail', T_A, p('p_med'), med_pat],
+    ['CSA', BRUT, p('p_csa'), csa_pat],
+    ['Formation / Taxe apprent.', BRUT, p('p_formation'), formation_pat],
+    ['Paritarisme', BRUT, p('p_parit'), parit_pat],
+    ['Contrib. syndicale', BRUT, p('p_synd'), synd_pat],
   ].filter(Boolean);
 
   const patHTML = patRows.map(([label, base, taux, mt]) =>
@@ -3633,20 +3637,20 @@ function calc() {
 
   // BREAKDOWN SALARIAL
   const salRows = [
-    ['Prévoyance cadre TA', T_A, p('p_prev_ta_sal')/100, prev_ta_sal],
-    ['Prévoyance cadre TB', T_B, p('p_prev_tb_sal')/100, prev_tb_sal],
+    ['Prévoyance cadre TA', T_A, p('p_prev_ta_sal'), prev_ta_sal],
+    ['Prévoyance cadre TB', T_B, p('p_prev_tb_sal'), prev_tb_sal],
     MUTUELLE !== 'renoncement' ? ['Mutuelle salariale', PMSS, null, mut_sal] : null,
-    ['Vieillesse plafonnée', T_A, p('p_vieux_sal')/100, vieux_plaf_sal],
-    ['Vieillesse déplafonnée', BRUT, p('p_vieux_dep_sal')/100, vieux_dep_sal],
-    ['Retraite AGIRC-ARRCO T1', T_A, p('p_ret1_sal')/100, ret1_sal],
-    ['CEG T1', T_A, p('p_ceg1_sal')/100, ceg1_sal],
-    ['CET T1', PMSS, p('p_cet1_sal')/100, cet1_sal],
-    T_B > 0 ? ['Retraite AGIRC-ARRCO T2', T_B, p('p_ret2_sal')/100, ret2_sal] : null,
-    T_B > 0 ? ['CEG T2', T_B, p('p_ceg2_sal')/100, ceg2_sal] : null,
-    T_B > 0 ? ['CET T2', T_B, p('p_cet2_sal')/100, cet2_sal] : null,
-    ['APEC', BRUT, p('p_apec_sal')/100, apec_sal],
-    ['CSG déductible', csg_base, p('p_csg_ded')/100, csg_ded],
-    ['CSG/CRDS non déductible', csg_base, p('p_crds')/100, crds],
+    ['Vieillesse plafonnée', T_A, p('p_vieux_sal'), vieux_plaf_sal],
+    ['Vieillesse déplafonnée', BRUT, p('p_vieux_dep_sal'), vieux_dep_sal],
+    ['Retraite AGIRC-ARRCO T1', T_A, p('p_ret1_sal'), ret1_sal],
+    ['CEG T1', T_A, p('p_ceg1_sal'), ceg1_sal],
+    ['CET T1', PMSS, p('p_cet1_sal'), cet1_sal],
+    T_B > 0 ? ['Retraite AGIRC-ARRCO T2', T_B, p('p_ret2_sal'), ret2_sal] : null,
+    T_B > 0 ? ['CEG T2', T_B, p('p_ceg2_sal'), ceg2_sal] : null,
+    T_B > 0 ? ['CET T2', T_B, p('p_cet2_sal'), cet2_sal] : null,
+    ['APEC', BRUT, p('p_apec_sal'), apec_sal],
+    ['CSG déductible', csg_base, p('p_csg_ded'), csg_ded],
+    ['CSG/CRDS non déductible', csg_base, p('p_crds'), crds],
   ].filter(Boolean);
 
   const salHTML = salRows.map(([label, base, taux, mt]) =>
@@ -3681,6 +3685,7 @@ function calc() {
     TOTAL_SAL: TOTAL_SAL,
     TOTAL_FRAIS: TOTAL_FRAIS,
     net_avant_impot: net_avant_impot,
+    net_imposable: net_imposable,
     net_apres_impot: net_apres_impot,
     facturation: facturation,
     ca_dispo: ca_dispo,
@@ -3922,8 +3927,8 @@ window.addEventListener('DOMContentLoaded', () => {
   // ═══ VERSION DE L'APP ═══
   // Repère visible (bandeau OneDrive) + console, pour vérifier que tous les postes
   // tournent bien sur la MÊME version. À incrémenter à chaque déploiement.
-  window.APP_VERSION = 'v2026.07.11d';
-  window.APP_BUILD = 2026071104;  // numéro monotone (comparaison de versions) — incrémenter à chaque déploiement
+  window.APP_VERSION = 'v2026.07.12c';
+  window.APP_BUILD = 2026071203;  // numéro monotone (comparaison de versions) — incrémenter à chaque déploiement
   // Notification de nouvelle version : détection DIRECTE du déploiement (ETag/Last-Modified
   // du fichier servi par Netlify) + repli OneDrive. Ne dépend plus qu'un autre poste "publie".
   try {
@@ -4388,6 +4393,7 @@ function getSimData() {
     brut:          fmt('r-brut'),
     net_payer:     fmt('r-net-payer'),
     net_avant:     fmt('r-net-brut'),
+    net_imposable: fmt('r-net-imposable'),
     frais:         fmt('r-frais-total'),
     facturation:   fmt('r-facturation'),
     frais_gestion: (function() {
@@ -4435,6 +4441,7 @@ function getSimData() {
     frais_formation: s('frais_formation'),
     frais_materiel:  s('frais_materiel'),
     net_avant:     fmt('r-net-brut'),
+    net_imposable: fmt('r-net-imposable'),
     cout_global:   fmt('r-cout-global'),
     total_pat:     fmt('r-pat'),
     total_sal:     fmt('r-sal'),
@@ -4470,14 +4477,14 @@ function buildMailHTML(data, msgCustom){
   var C_MAIL = data.commercial_email || '';
   var NB     = (data.nb_jours!==undefined && data.nb_jours!=='') ? String(data.nb_jours) : '21';
   var NETP   = data.net_payer || '';
-  var NETA   = data.net_avant || '';
+  var NETA   = data.net_imposable || data.net_avant || '';  // 02/12/2026 : net imposable (net avant impôt + CSG/CRDS non déductible + mutuelle patronale)
   var FRAISV = data.frais || '';
   var _fnum  = parseFloat(String(data.frais||'0').replace(/[^0-9,.-]/g,'').replace(/\s/g,'').replace(',','.'))||0;
   var REVENU = _spTh(_fnum*12) + ' &euro;';
   var custom = msgCustom ? '<p style="margin:0 0 16px;color:#1A1033;">'+msgCustom.replace(/\n/g,'<br>')+'</p>' : '';
 
   var PRE1 = '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light only"><meta name="format-detection" content="telephone=no,date=no,address=no,email=no,url=no"><style>:root{color-scheme:light only;supported-color-schemes:light only;}a[x-apple-data-detectors]{color:inherit !important;text-decoration:none !important;font-size:inherit !important;font-family:inherit !important;font-weight:inherit !important;line-height:inherit !important;}.sp-hdr,.sp-hdr a{color:#FFFFFF !important;text-decoration:none !important;}.sp-ftr,.sp-ftr a{color:#4A4270 !important;text-decoration:none !important;}</style></head><body style="margin:0;padding:0;background:#F7F6FF;font-family:Segoe UI,Arial,sans-serif;"><table width="100%" cellpadding="0" cellspacing="0" style="background:#F7F6FF;padding:24px 0;"><tr><td align="left"><table width="660" cellpadding="0" cellspacing="0" bgcolor="#FFFFFF" style="background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 2px 16px rgba(115,67,238,0.10);"><tr><td bgcolor="#4B36EC" style="background:#4B36EC;padding:28px 36px;"><table width="100%" cellpadding="0" cellspacing="0"><tr><td><img src="data:image/png;base64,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" alt="Seven Portage" style="height:40px;display:block;" border="0"></td><td align="right" style="vertical-align:top"><p style="margin:0;font-size:13px;font-weight:700;color:#fff;">' + (C_NOM) + '</p><p class="sp-hdr" style="margin:2px 0 0;font-size:11px;color:#FFFFFF;">&#128222; <a href="' + ('tel:'+C_TELH) + '" style="color:#FFFFFF;text-decoration:none;">' + (C_TELD) + '</a></p><p class="sp-hdr" style="margin:2px 0 0;font-size:11px;color:#FFFFFF;">&#9993; <a href="' + ('mailto:'+C_MAIL) + '" style="color:#FFFFFF;text-decoration:none;">' + (C_MAIL) + '</a></p></td></tr><tr><td colspan="2" style="padding-top:10px"><span style="background:#6B57F2;color:#FFFFFF;padding:4px 14px;border-radius:20px;font-size:12px;font-weight:700;letter-spacing:0.5px;">Simulation</span></td></tr></table></td></tr><tr><td style="padding:28px 36px 0;"><p style="margin:0 0 8px;font-size:14px;font-weight:400;color:#444;line-height:1.6;">' + ('Bonjour '+PRENOM+',') + '</p><p style="margin:0 0 16px;color:#444;font-size:14px;line-height:1.6;">Je fais suite &agrave; notre conversation de ce jour et vous prie de trouver ci-dessous la simulation demand&eacute;e.</p>';
-  var PRE2 = '</td></tr><tr><td style="padding:0 36px 16px;"><table width="100%" cellpadding="0" cellspacing="0"><tr><td width="49%" style="background:#FAFAFA;border:1.5px solid #E4E0FA;border-radius:10px;padding:16px;text-align:center;"><div style="font-size:12px;color:#6B5E9C;margin-bottom:8px;">Salaire net avant imp&ocirc;t</div><div style="font-size:22px;font-weight:700;color:#7343EE;">' + (NETA) + '</div></td><td width="2%"></td><td width="49%" style="background:#FAFAFA;border:1.5px solid #E4E0FA;border-radius:10px;padding:16px;text-align:center;"><div style="font-size:12px;color:#6B5E9C;margin-bottom:8px;">Frais rembours&eacute;s <span style="font-size:10px;">(nets et non imposables)</span></div><div style="font-size:22px;font-weight:700;color:#1D9E75;">' + (FRAISV) + '</div></td></tr></table></td></tr><tr><td style="padding:0 36px 16px;"><table width="100%" cellpadding="0" cellspacing="0" style="background:#F0EDFF;border:2px solid #7343EE;border-radius:12px;padding:11px 14px;text-align:center;"><tr><td><div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#7343EE;margin-bottom:5px;text-align:center;">Total vers&eacute; en fin de mois</div><div style="font-size:33px;font-weight:800;color:#7343EE;letter-spacing:-1px;text-align:center;line-height:37px;mso-line-height-rule:exactly;">' + (NETP) + '</div><div style="font-size:11px;color:#6B5E9C;margin-top:3px;text-align:center;">Salaire net avant imp&ocirc;t + Frais rembours&eacute;s (nets et non imposables)</div></td></tr></table></td></tr><tr><td style="padding:0 36px 16px;"><table width="100%" cellpadding="0" cellspacing="0" style="background:#F5F3FF;border-radius:8px;padding:14px 18px;"><tr><td style="font-size:8pt;color:#1A1033;line-height:12pt;mso-line-height-rule:exactly;">Les frais de <strong>' + (FRAISV) + '</strong> sont au forfait. Vous n&rsquo;avez donc pas besoin de justificatifs &agrave; fournir en fin de mois.<br>Autrement dit, ' + ('sur <strong>'+NB+' jours</strong>') + ' travaill&eacute;s, vous toucherez <strong>' + (NETP) + '</strong>, mais vous paierez vos imp&ocirc;ts uniquement sur <strong>' + (NETA) + '</strong>, soit un revenu non fiscalis&eacute; de <strong>' + (REVENU) + '</strong>/an.</td></tr></table></td></tr><tr><td style="padding:0 36px;"><table width="100%" cellpadding="0" cellspacing="0" style="background:#F7F6FF;border-radius:10px;"><tr><td style="padding:20px;"><table width="100%" cellpadding="0" cellspacing="0">';
+  var PRE2 = '</td></tr><tr><td style="padding:0 36px 16px;"><table width="100%" cellpadding="0" cellspacing="0"><tr><td width="49%" style="background:#FAFAFA;border:1.5px solid #E4E0FA;border-radius:10px;padding:16px;text-align:center;"><div style="font-size:12px;color:#6B5E9C;margin-bottom:8px;">Salaire net avant imp&ocirc;t</div><div style="font-size:22px;font-weight:700;color:#7343EE;">' + (NETA) + '</div></td><td width="2%"></td><td width="49%" style="background:#FAFAFA;border:1.5px solid #E4E0FA;border-radius:10px;padding:16px;text-align:center;"><div style="font-size:12px;color:#6B5E9C;margin-bottom:8px;">Frais rembours&eacute;s <span style="font-size:10px;">(nets et non imposables)</span></div><div style="font-size:22px;font-weight:700;color:#1D9E75;">' + (FRAISV) + '</div></td></tr></table></td></tr><tr><td style="padding:0 36px 16px;"><table width="100%" cellpadding="0" cellspacing="0" style="background:#F0EDFF;border:2px solid #7343EE;border-radius:12px;padding:11px 14px;text-align:center;"><tr><td><div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#7343EE;margin-bottom:5px;text-align:center;">Total vers&eacute; en fin de mois</div><div style="font-size:33px;font-weight:800;color:#7343EE;letter-spacing:-1px;text-align:center;line-height:37px;mso-line-height-rule:exactly;">' + (NETP) + '</div><div style="font-size:11px;color:#6B5E9C;margin-top:3px;text-align:center;">Salaire net avant imp&ocirc;t + Frais rembours&eacute;s (nets et non imposables)</div></td></tr></table></td></tr><tr><td style="padding:0 36px 16px;"><table width="100%" cellpadding="0" cellspacing="0" style="background:#F5F3FF;border-radius:8px;padding:14px 18px;"><tr><td style="font-size:8pt;color:#1A1033;line-height:12pt;mso-line-height-rule:exactly;">Les frais de <strong>' + (FRAISV) + '</strong> sont au forfait. Vous n&rsquo;avez donc pas besoin de justificatifs &agrave; fournir en fin de mois.<br>Autrement dit, ' + ('sur <strong>'+NB+' jours</strong>') + ' travaill&eacute;s, vous toucherez <strong>' + (NETP) + '</strong>, mais vous paierez vos imp&ocirc;ts uniquement sur un net imposable de <strong>' + (NETA) + '</strong>, soit un revenu non fiscalis&eacute; de <strong>' + (REVENU) + '</strong>/an.</td></tr></table></td></tr><tr><td style="padding:0 36px;"><table width="100%" cellpadding="0" cellspacing="0" style="background:#F7F6FF;border-radius:10px;"><tr><td style="padding:20px;"><table width="100%" cellpadding="0" cellspacing="0">';
   var POST = '</table></td></tr></table></td></tr><tr><td style="padding:0 36px 20px;"><p style="margin:0 0 6px;font-size:13px;color:#1A1033;">Vous pouvez &eacute;galement faire passer en frais professionnels tous frais li&eacute;s &agrave; votre activit&eacute; (t&eacute;l&eacute;phone portable, tablette, ordinateur, bureau, chaise, licences informatiques, certifications, formations, etc.)</p></td></tr><tr><td style="padding:0 36px 20px;"><table width="100%" cellpadding="0" cellspacing="0" style="border:1.5px solid #E4E0FA;border-radius:10px;overflow:hidden;"><tr><td style="background:#7343EE;padding:12px 18px;font-size:12px;font-weight:700;color:#fff;text-transform:uppercase;letter-spacing:0.8px;">Seven Portage — vous accompagne dans vos projets &agrave; travers nos 7 engagements :</td></tr><tr><td style="padding:14px 18px;"><table width="100%" cellpadding="0" cellspacing="0"><tr><td style="padding:0 0 5px 0;line-height:17px;mso-line-height-rule:exactly;font-size:12px;color:#6B5E9C;"><span style="font-size:13px;font-weight:600;color:#1A1033;">&#128640; Simplicit&eacute;</span> 0 d&eacute;marche et 0 contrainte administrative</td></tr><tr><td style="padding:0 0 5px 0;line-height:17px;mso-line-height-rule:exactly;font-size:12px;color:#6B5E9C;"><span style="font-size:13px;font-weight:600;color:#1A1033;">&#9889; Rapidit&eacute;</span> Contrat sous 24 heures</td></tr><tr><td style="padding:0 0 5px 0;line-height:17px;mso-line-height-rule:exactly;font-size:12px;color:#6B5E9C;"><span style="font-size:13px;font-weight:600;color:#1A1033;">&#128269; Optimisation de votre r&eacute;mun&eacute;ration</span></td></tr><tr><td style="padding:0 0 5px 0;line-height:17px;mso-line-height-rule:exactly;font-size:12px;color:#6B5E9C;"><span style="font-size:13px;font-weight:600;color:#1A1033;">&#128274; S&eacute;curit&eacute;</span> CDI, couverture sociale et droit au ch&ocirc;mage</td></tr><tr><td style="padding:0 0 5px 0;line-height:17px;mso-line-height-rule:exactly;font-size:12px;color:#6B5E9C;"><span style="font-size:13px;font-weight:600;color:#1A1033;">&#128181; Paiement</span> Salaires pay&eacute;s en fin de mois ind&eacute;pendamment de votre client</td></tr><tr><td style="padding:0 0 5px 0;line-height:17px;mso-line-height-rule:exactly;font-size:12px;color:#6B5E9C;"><span style="font-size:13px;font-weight:600;color:#1A1033;">&#128222; Disponibilit&eacute;</span> 7/7, retours dans la journ&eacute;e</td></tr><tr><td style="padding:0 0 5px 0;line-height:17px;mso-line-height-rule:exactly;font-size:12px;color:#6B5E9C;"><span style="font-size:13px;font-weight:600;color:#1A1033;">&#129309; Accompagnement</span> Proximit&eacute;, interlocuteur unique, conseils personnalis&eacute;s</td></tr></table></td></tr></table></td></tr><tr><td style="padding:0 36px 28px;"><p style="margin:0 0 6px;font-size:13px;color:#1A1033;">N&#39;h&eacute;sitez pas &agrave; me contacter si vous avez des questions, je reste &agrave; votre disposition.</p><p style="margin:0;font-size:13px;color:#1A1033;">Excellente journ&eacute;e,</p></td></tr><tr><td bgcolor="#F7F6FF" style="background:#F7F6FF;padding:16px 36px;border-top:1.5px solid #E4E0FA;"><table width="100%" cellpadding="0" cellspacing="0"><tr><td><p style="margin:0;font-size:13px;font-weight:700;color:#7343EE;">' + (C_NOM) + '</p><p class="sp-ftr" style="margin:2px 0 0;font-size:12px;color:#4A4270;">&#128222; <a href="' + ('tel:'+C_TELH) + '" style="color:#4A4270;text-decoration:none;">' + (C_TELD) + '</a></p><p class="sp-ftr" style="margin:2px 0 0;font-size:12px;color:#4A4270;">&#9993; <a href="' + ('mailto:'+C_MAIL) + '" style="color:#4A4270;text-decoration:none;">' + (C_MAIL) + '</a></p><p style="margin:4px 0 0;font-size:11px;color:#6B5E9C;">Seven Portage &mdash; <a href="https://www.sevenportage.fr" style="color:#7343EE;">www.sevenportage.fr</a></p></td></tr></table><p style="margin:8px 0 0;font-size:10px;color:#aaa;">Pi&egrave;ces jointes : Seven_Portage_Avantages_Sociaux_2026.pdf &bull; Seven_Portage_Tableau_Garanties_Henner.pdf</p></td></tr></table></td></tr></table></body></html>';
 
   // ---- Bloc DÉTAIL (reconstruit, conditionnel) ----
@@ -4888,18 +4895,18 @@ function buildBulletinPaieModel(data) {
   sectionRow('Santé');
   var mal_taux = bd.BRUT > 0 ? bd.mal_pat / bd.BRUT : 0;
   row('Sécurité sociale – maladie, maternité, invalidité, décès', bd.BRUT, mal_taux, bd.mal_pat, null, null, null);
-  row('Complémentaire incapacité, invalidité, décès (tranche A)', bd.T_A, bd.p_prev_ta/100, bd.prev_ta_pat, bd.p_prev_ta/100, bd.prev_ta_sal, null);
-  row('Complémentaire incapacité, invalidité, décès (tranche B/C)', bd.T_B, bd.p_prev_tb/100, bd.prev_tb_pat, bd.p_prev_tb/100, bd.prev_tb_sal, null);
+  row('Complémentaire incapacité, invalidité, décès (tranche A)', bd.T_A, bd.p_prev_ta, bd.prev_ta_pat, bd.p_prev_ta, bd.prev_ta_sal, null);
+  row('Complémentaire incapacité, invalidité, décès (tranche B/C)', bd.T_B, bd.p_prev_tb, bd.prev_tb_pat, bd.p_prev_tb, bd.prev_tb_sal, null);
   if (mut_pat_montant > 0 || mut_sal_montant > 0) {
     var tauxMutPat = bd.PMSS > 0 ? mut_pat_montant / bd.PMSS : 0;
     var tauxMutSal = bd.PMSS > 0 ? mut_sal_montant / bd.PMSS : 0;
     row('Complémentaire santé (mutuelle)', bd.PMSS, tauxMutPat, mut_pat_montant, tauxMutSal, mut_sal_montant, null);
   }
-  row('Accidents du travail – maladies professionnelles', bd.BRUT, bd.p_at/100, bd.at_pat, null, null, null);
+  row('Accidents du travail – maladies professionnelles', bd.BRUT, bd.p_at, bd.at_pat, null, null, null);
 
   sectionRow('Retraite');
-  row('Sécurité sociale plafonnée', bd.T_A, bd.p_vieux_plaf/100, bd.vieux_plaf_pat, bd.p_vieux_sal/100, bd.vieux_plaf_sal, null);
-  row('Sécurité sociale déplafonnée', bd.BRUT, bd.p_vieux_dep/100, bd.vieux_dep_pat, bd.p_vieux_dep_sal/100, bd.vieux_dep_sal, null);
+  row('Sécurité sociale plafonnée', bd.T_A, bd.p_vieux_plaf, bd.vieux_plaf_pat, bd.p_vieux_sal, bd.vieux_plaf_sal, null);
+  row('Sécurité sociale déplafonnée', bd.BRUT, bd.p_vieux_dep, bd.vieux_dep_pat, bd.p_vieux_dep_sal, bd.vieux_dep_sal, null);
   var t1_pat_tot = bd.ret1_pat + bd.ceg1_pat + bd.cet1_pat;
   var t1_sal_tot = bd.ret1_sal + bd.ceg1_sal + bd.cet1_sal;
   row('Complémentaire tranche 1', bd.T_A, bd.T_A > 0 ? t1_pat_tot / bd.T_A : 0, t1_pat_tot, bd.T_A > 0 ? t1_sal_tot / bd.T_A : 0, t1_sal_tot, null);
@@ -4912,7 +4919,7 @@ function buildBulletinPaieModel(data) {
   sectionRow('Assurance chômage');
   var chom_pat_tot = (bd.chom_ta_pat||0) + (bd.chom_tb_pat||0);
   row('Chômage', bd.BRUT, bd.BRUT > 0 ? chom_pat_tot / bd.BRUT : 0, chom_pat_tot, null, null, null);
-  row('APEC', bd.BRUT, bd.p_apec_pat/100, bd.apec_pat, bd.p_apec_sal/100, bd.apec_sal, null);
+  row('APEC', bd.BRUT, bd.p_apec_pat, bd.apec_pat, bd.p_apec_sal, bd.apec_sal, null);
   row('Cotisations prévues par la convention collective', bd.BRUT, bd.BRUT > 0 ? paritarisme_pat / bd.BRUT : 0, paritarisme_pat, null, null, null);
   row('Autres contributions dues par l’employeur', null, null, autres_pat, null, null, null);
   row('CSG déductible de l’impôt sur le revenu', bd.csg_base, null, null, bd.p_csg_ded, bd.csg_ded, null);
@@ -4940,9 +4947,11 @@ function buildBulletinPaieModel(data) {
   row('NET À PAYER AVANT IMPÔT SUR LE REVENU', null, null, null, null, null, bd.net_avant_impot, {bold:true, net:true});
 
   sectionRow('Impôt sur le revenu');
+  var netImposable = (bd.net_imposable != null) ? bd.net_imposable : (bd.net_avant_impot + (bd.crds || 0) + (bd.mut_pat || 0));  // 02/12/2026
+  row('Net imposable (net avant impôt + CSG/CRDS non déductible + mutuelle patronale)', null, null, null, null, null, netImposable);
   var tauxImpot = (bd.taux_impot || 0) / 100;
-  var impot = bd.net_avant_impot * tauxImpot;
-  row('Impôt sur le revenu prélevé à la source', bd.net_avant_impot, null, null, tauxImpot, null, impot);
+  var impot = netImposable * tauxImpot;
+  row('Impôt sur le revenu prélevé à la source', netImposable, null, null, tauxImpot, null, impot);
 
   var model = {
     consultant: consultant, email: email, poste: poste, entreprise: entreprise, mutuelle: mutuelleTxt,
@@ -6591,6 +6600,7 @@ function saveHistorique(data, dest, email, consultantName) {
     brut: data.brut,
     net_payer: data.net_payer,
     net_avant: data.net_avant || '',
+    net_imposable: data.net_imposable || '',
     frais: data.frais,
     frais_jour: data.frais_jour || '',
     facturation: data.facturation || '',
@@ -9267,6 +9277,47 @@ function _toISODateInput(v) {
   return '';
 }
 
+// ═══ TYPE DE CONTRAT AUTOMATIQUE (02/12/2026) ═══
+// Déduit du choix CP / RTT de la simulation :
+//   CP non              → CDI (ou CDD)
+//   CP oui, RTT non     → CDI CP (ou CDD CP)
+//   CP oui, RTT oui     → CDI CP RTT (ou CDD CP RTT)
+// `base` = type choisi par l'utilisateur ("CDD…" → variantes CDD, sinon CDI).
+function _contratFromSimOptions(cp, rtt, base) {
+  var b = /^CDD/i.test(String(base || '').trim()) ? 'CDD' : 'CDI';
+  var c = String(cp || '').trim().toLowerCase();
+  var cpOn = (c === 'cp' || c === 'oui' || c === 'provisionnes' || c === 'provisionnés' || c === 'provisionne');
+  var rttOn = (parseInt(rtt) || 0) > 0;
+  return b + (cpOn ? ' CP' + (rttOn ? ' RTT' : '') : '');
+}
+// Ajoute l'option au <select> si elle n'y est pas (ex. « CDD CP RTT » absent de la liste paramétrée)
+function _ensureSelectOption(sel, val) {
+  if (!sel || !val) return;
+  for (var i = 0; i < sel.options.length; i++) { if (sel.options[i].value === val || sel.options[i].text === val) return; }
+  var o = document.createElement('option'); o.value = val; o.textContent = val; sel.appendChild(o);
+}
+// Applique le type déduit sur un <select> et mémorise CP/RTT pour re-déduire si l'utilisateur
+// bascule sur la base « CDI » ou « CDD » (il obtient alors la variante correspondante).
+function _applyContratAuto(sel, cp, rtt, base) {
+  if (!sel) return '';
+  var v = _contratFromSimOptions(cp, rtt, base);
+  sel.setAttribute('data-sim-cp', String(cp == null ? '' : cp));
+  sel.setAttribute('data-sim-rtt', String(rtt == null ? '' : rtt));
+  _ensureSelectOption(sel, v);
+  sel.value = v;
+  if (!sel._contratAutoBound) {
+    sel._contratAutoBound = true;
+    sel.addEventListener('change', function(){
+      var cur = String(sel.value || '').trim().toUpperCase();
+      if (cur !== 'CDI' && cur !== 'CDD') return;           // base seule → on complète selon la simu
+      if (!sel.hasAttribute('data-sim-cp')) return;
+      var nv = _contratFromSimOptions(sel.getAttribute('data-sim-cp'), sel.getAttribute('data-sim-rtt'), cur);
+      if (nv !== sel.value) { _ensureSelectOption(sel, nv); sel.value = nv; }
+    });
+  }
+  return v;
+}
+
 function openPlacementPopup(ts) {
   var hist = getHistory();
   var sim = hist.find(function(s) { return s.timestamp === ts; });
@@ -9524,6 +9575,11 @@ function openPlacementPopup(ts) {
     }
   }
 
+  // Type de contrat déduit des options CP / RTT de la simulation (02/12/2026).
+  // Un deal existant garde son type (ré-appliqué plus bas) ; seule une valeur vide est complétée.
+  var _plContratSel = document.getElementById('pl-contrat');
+  if (_plContratSel && !_plContratSel.disabled) _applyContratAuto(_plContratSel, _cp, sim.rtt, 'CDI');
+
   // Vérifier deal existant et pré-remplir
   var deals = getDeals();
   var existing = deals.find(function(d) { return d.sim_ts === ts; });
@@ -9599,7 +9655,8 @@ function openPlacementPopup(ts) {
     var etatToSet = existing.etat || 'Nouveau placement';
     if (etatToSet === 'Signé') etatToSet = 'En cours';
     document.getElementById('pl-etat').value = etatToSet;
-    document.getElementById('pl-contrat').value = existing.contrat || '';
+    if (existing.contrat) { _ensureSelectOption(document.getElementById('pl-contrat'), existing.contrat); document.getElementById('pl-contrat').value = existing.contrat; }
+    // (contrat vide sur un deal existant → on garde la valeur déduite de la simulation ci-dessus)
     // FIX : les champs <input type="date"> n'acceptent QUE le format AAAA-MM-JJ.
     // Les vieux deals peuvent avoir des dates au format français JJ/MM/AAAA →
     // le navigateur rejette la valeur et le champ reste VIDE → à la sauvegarde,
@@ -14222,7 +14279,7 @@ function openNewCandidatPopup() {
 
   var LBL = 'font-size:10.5px;color:#6B5E9C;font-weight:700;display:block;margin-bottom:4px;text-transform:uppercase;letter-spacing:0.05em;';
   var INP = 'width:100%;padding:8px 11px;border:1.5px solid #E4E0FA;border-radius:7px;font-size:12.5px;box-sizing:border-box;font-family:inherit;';
-  var commerciaux = ['David','Rayan','Esteban','Sacha','Farah','Joanne','Norman'];
+  var commerciaux = getCommerciauxList();
   var commOpts = '<option value="">--</option>' + commerciaux.map(function(c){ return '<option value="' + c + '">' + c + '</option>'; }).join('');
 
   modal.innerHTML = ''
@@ -14383,7 +14440,7 @@ function openNewClientPopup() {
 
   var LBL = 'font-size:10.5px;color:#6B5E9C;font-weight:700;display:block;margin-bottom:4px;text-transform:uppercase;letter-spacing:0.05em;';
   var INP = 'width:100%;padding:8px 11px;border:1.5px solid #E4E0FA;border-radius:7px;font-size:12.5px;box-sizing:border-box;font-family:inherit;';
-  var commerciaux = ['David','Rayan','Esteban','Sacha','Farah','Joanne','Norman'];
+  var commerciaux = getCommerciauxList();
   var commOpts = '<option value="">--</option>' + commerciaux.map(function(c){ return '<option value="' + c + '">' + c + '</option>'; }).join('');
 
   modal.innerHTML = ''
@@ -16363,7 +16420,7 @@ function renderVisiteMedicale() {
             + '<td style="padding:8px 10px;font-size:11px;color:#6B5E9C;">' + (_email ? String(_email).replace(/</g,'&lt;') : '—') + '</td>'
             + '<td style="padding:8px 10px;white-space:nowrap;font-size:11px;color:#6B5E9C;">' + (_tel ? String(_tel).replace(/</g,'&lt;') : '—') + '</td>'
             + '<td style="padding:8px 10px;white-space:nowrap;">' + _vmFmtDate(v.date_entree) + '</td>'
-            + '<td style="padding:8px 10px;">' + selCell(v.id,'commercial',_commVal,['Joanne','Farah','Esteban','Rayan','Sacha','David']) + '</td>'
+            + '<td style="padding:8px 10px;">' + selCell(v.id,'commercial',_commVal,getCommerciauxList()) + '</td>'
             + '<td style="padding:8px 10px;font-weight:600;white-space:nowrap;">' + (_client ? _client.toUpperCase().replace(/</g,'&lt;') : '—') + '</td>'
             + '<td style="padding:8px 10px;"><select onchange="updateVMField(\''+v.id+'\',\'ville\',this.value)" style="padding:3px 6px;border:1px solid #E4E0FA;border-radius:5px;font-size:11px;font-weight:700;background:'+(v.ville==='IDF'?'#EEF4FF':(v.ville==='Région'?'#FFF4EC':'#fff'))+';color:'+(v.ville==='IDF'?'#1A4F96':(v.ville==='Région'?'#9A5B00':'#9E94C4'))+';"><option value=""'+(!v.ville?' selected':'')+'>—</option><option value="IDF"'+(v.ville==='IDF'?' selected':'')+'>IDF</option><option value="Région"'+(v.ville==='Région'?' selected':'')+'>Région</option></select></td>'
             + '<td style="padding:8px 10px;color:#6B5E9C;min-width:220px;">' + String(v.adresse||'—').replace(/</g,'&lt;') + '</td>'
@@ -18647,7 +18704,7 @@ function confirmFraisProExceptionnel() {
 // Champs partagés (Ajustement BP, Commentaire) : écrits dans les deux enregistrements.
 // ═══════════════════════════════════════════════════════════════════
 var fraisMergedSort = { col: null, dir: 'asc' };   // 'nom' | 'total' | 'montant'
-var fraisMergedFilters = { type: '', bp: '', swile: '', wellpass: '', creches: '', avec_frais: false, avec_avantage: false, exc: '' };  // exc : '' | 'oui' | 'non'
+var fraisMergedFilters = { type: '', bp: '', swile: '', wellpass: '', creches: '', avec_frais: false, avec_avantage: false, exc: '', rh: '' };  // exc : '' | 'oui' | 'non' ; rh : '' | 'clemence' | 'marie' (02/12/2026)
 var fraisMergedSearch = '';
 
 function setFraisMergedMois(v) {
@@ -18670,7 +18727,7 @@ function setFraisMergedSearch(val) {
   _debounceSearchRefocus('fraismerged', function(){ renderFrais(); }, 'fraismerged-search-input');
 }
 function resetFraisMergedFilters() {
-  fraisMergedFilters = { type: '', bp: '', swile: '', wellpass: '', creches: '', avec_frais: false, avec_avantage: false, exc: '' };
+  fraisMergedFilters = { type: '', bp: '', swile: '', wellpass: '', creches: '', avec_frais: false, avec_avantage: false, exc: '', rh: '' };
   avantagesFilters.type = '';
   fraisMergedSort = { col: null, dir: 'asc' };
   fraisMergedSearch = '';
@@ -18724,8 +18781,9 @@ function buildFraisMergedContent() {
   function mkItem(deal, fp, av, isExc, excGroup, fallbackName) {
     var prenomNom = deal ? ((deal.prenom||'') + ' ' + (deal.nom||'')).trim() : (fallbackName || '(inconnu)');
     var nomKey = deal ? ((deal.nom||'') + ' ' + (deal.prenom||'')).trim() : (fallbackName || '');
+    var prenomKey = deal ? ((deal.prenom||'') + ' ' + (deal.nom||'')).trim() : (fallbackName || '');
     return {
-      deal: deal, fp: fp || null, av: av || null, isExceptionnel: isExc, excGroup: excGroup || null, prenomNom: prenomNom, nomKey: nomKey,
+      deal: deal, fp: fp || null, av: av || null, isExceptionnel: isExc, excGroup: excGroup || null, prenomNom: prenomNom, nomKey: nomKey, prenomKey: prenomKey, rh: deal ? _getADVForDeal(deal) : null,
       totalVal: fp ? computeFraisProTotal(fp) : 0,
       montantVal: av ? (parseFloat(av.montant) || 0) : 0
     };
@@ -18752,6 +18810,7 @@ function buildFraisMergedContent() {
     if (F.creches && (_fmNum(av && av.creches) > 0 ? 'Oui' : 'Non') !== F.creches) return false;
     if (F.exc === 'oui' && !it.isExceptionnel) return false;
     if (F.exc === 'non' && it.isExceptionnel) return false;
+    if (F.rh && it.rh !== F.rh) return false;  // 02/12/2026 : filtre gestionnaire RH (Clémence A-H / Marie I-Z, règle des Paramètres)
     // 25/11/2026 : les deux cases cochées = lignes avec frais OU avantage (avant : ET → lignes manquantes)
     if (F.avec_frais && F.avec_avantage) { if (!(it.totalVal > 0) && !(it.montantVal > 0)) return false; }
     else if (F.avec_frais && !(it.totalVal > 0)) return false;
@@ -18764,6 +18823,8 @@ function buildFraisMergedContent() {
   if (fraisMergedSort.col === 'nom') {
     // 25/11/2026 : ordre alphabétique sur le NOM de famille puis le prénom
     filteredItems.sort(function(a, b) { var r = (a.nomKey || a.prenomNom || '').localeCompare(b.nomKey || b.prenomNom || '', 'fr', { sensitivity: 'base' }); return fraisMergedSort.dir === 'desc' ? -r : r; });
+  } else if (fraisMergedSort.col === 'prenom') {
+    filteredItems.sort(function(a, b) { var r = (a.prenomKey || a.prenomNom || '').localeCompare(b.prenomKey || b.prenomNom || '', 'fr', { sensitivity: 'base' }); return fraisMergedSort.dir === 'desc' ? -r : r; });
   } else if (fraisMergedSort.col === 'total') {
     filteredItems.sort(function(a, b) { var r = a.totalVal - b.totalVal; return fraisMergedSort.dir === 'desc' ? -r : r; });
   } else if (fraisMergedSort.col === 'montant') {
@@ -18789,7 +18850,7 @@ function buildFraisMergedContent() {
   if (monthOptions.indexOf('value="' + mois + '"') < 0) monthOptions = '<option value="' + mois + '" selected>' + mois + '</option>' + monthOptions;
 
   var enfCol = _avantagesEnfantsColInfo();
-  var nbCols = 15 + (enfCol ? 1 : 0);
+  var nbCols = 16 + (enfCol ? 1 : 0);  // 02/12/2026 : +1 colonne (Prénom / Nom séparés)
   var emptyMsg = '';
   if (!items.length) emptyMsg = 'Aucun porté actif sur le mois sélectionné.';
   else if (!filteredItems.length) emptyMsg = 'Aucune ligne ne correspond aux filtres actifs.';
@@ -18812,7 +18873,7 @@ function buildFraisMergedContent() {
       + '<option value="Non"' + (F[field] === 'Non' ? ' selected' : '') + '>' + label + ' : ' + (lblNon || 'Non') + '</option>'
       + '</select>';
   }
-  var filtersActive = !!(fraisMergedSearch || F.type || F.bp || F.swile || F.wellpass || F.creches || F.avec_frais || F.avec_avantage || F.exc || fraisMergedSort.col);
+  var filtersActive = !!(fraisMergedSearch || F.type || F.bp || F.swile || F.wellpass || F.creches || F.avec_frais || F.avec_avantage || F.exc || F.rh || fraisMergedSort.col);
   var thL = 'padding:11px 8px;text-align:left;color:#4B36EC;font-weight:700;white-space:nowrap;';
   var thR = 'padding:11px 8px;text-align:right;color:#4B36EC;font-weight:700;white-space:nowrap;';
   var thC = 'padding:11px 8px;text-align:center;color:#4B36EC;font-weight:700;white-space:nowrap;';
@@ -18840,6 +18901,11 @@ function buildFraisMergedContent() {
     +   ouiNonFilter('swile', 'SWILE')
     +   ouiNonFilter('wellpass', 'Wellpass', 'avec', 'sans')
     +   ouiNonFilter('creches', 'Crèches', 'avec', 'sans')
+    +   '<select onchange="setFraisMergedFilter(\'rh\',this.value)" title="Gestionnaire RH selon la première lettre du nom (Paramètres → répartition A–H / I–Z)" style="padding:6px 10px;border:1.5px solid #E4E0FA;border-radius:7px;font-size:11.5px;background:#fff;cursor:pointer;font-family:inherit;">'
+    +     '<option value=""' + (!F.rh ? ' selected' : '') + '>RH : toutes</option>'
+    +     '<option value="clemence"' + (F.rh === 'clemence' ? ' selected' : '') + '>RH : Clémence (A-H)</option>'
+    +     '<option value="marie"' + (F.rh === 'marie' ? ' selected' : '') + '>RH : Marie (I-Z)</option>'
+    +   '</select>'
     +   '<label style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:#4B36EC;font-weight:600;cursor:pointer;padding:5px 10px;background:#fff;border:1.5px solid #E4E0FA;border-radius:7px;">'
     +     '<input type="checkbox"' + (F.avec_frais ? ' checked' : '') + ' onchange="setFraisMergedFilter(\'avec_frais\',this.checked)" style="cursor:pointer;">Avec frais'
     +   '</label>'
@@ -18858,11 +18924,12 @@ function buildFraisMergedContent() {
     +   '<table id="frais-merged-table" class="frais-merged-table" style="width:100%;border-collapse:collapse;font-size:12px;min-width:2050px;">'
     +     '<thead>'
     +       '<tr style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;">'
-    +         '<th colspan="6" style="padding:6px 8px;text-align:center;color:#1D4ED8;background:#E3ECFF;border-bottom:1px solid #D4DEFA;">💼 Frais Pro</th>'
+    +         '<th colspan="7" style="padding:6px 8px;text-align:center;color:#1D4ED8;background:#E3ECFF;border-bottom:1px solid #D4DEFA;">💼 Frais Pro</th>'
     +         '<th colspan="' + (9 + (enfCol ? 1 : 0)) + '" style="padding:6px 8px;text-align:center;color:#4B36EC;background:#EBE7FB;border-bottom:1px solid #DED7F7;">💰 Avantages Sociaux</th>'
     +       '</tr>'
     +       '<tr style="border-bottom:2px solid #E4E0FA;">'
-    +         '<th onclick="setFraisMergedSort(\'nom\')" style="' + thL + thFrais + 'cursor:pointer;user-select:none;" title="Trier par nom">Prénom Nom' + sortArrow('nom') + '</th>'
+    +         '<th onclick="setFraisMergedSort(\'prenom\')" style="' + thL + thFrais + 'cursor:pointer;user-select:none;" title="Trier par prénom (A→Z / Z→A)">Prénom' + sortArrow('prenom') + '</th>'
+    +         '<th onclick="setFraisMergedSort(\'nom\')" style="' + thL + thFrais + 'cursor:pointer;user-select:none;" title="Trier par nom de famille (A→Z / Z→A)">Nom' + sortArrow('nom') + '</th>'
     +         '<th style="' + thR + thFrais + '">Montant 1 (€)</th>'
     +         '<th style="' + thR + thFrais + '">Montant 2 (€)</th>'
     +         '<th style="' + thR + thFrais + '">Montant 3 (€)</th>'
@@ -18972,7 +19039,7 @@ function exportFraisMergedExcel() {
   var wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Frais et avantages');
   // Feuille Filtres : mémoire de ce qui a été appliqué
-  var F = fraisMergedFilters, fl = [['Mois', mois], ['Lignes exportées', L.items.length], ['Recherche', fraisMergedSearch || ''], ['Type d’avantage', F.type || 'tous'], ['Bulletin paie', F.bp || 'tous'], ['Swile', F.swile || 'tous'], ['Wellpass', F.wellpass || 'tous'], ['Crèches', F.creches || 'tous'], ['Lignes exceptionnelles', F.exc || 'toutes'], ['Avec frais', F.avec_frais ? 'oui' : 'non'], ['Avec avantage', F.avec_avantage ? 'oui' : 'non'], ['Tri', fraisMergedSort.col ? (fraisMergedSort.col + ' ' + fraisMergedSort.dir) : 'aucun'], ['Exporté le', new Date().toLocaleString('fr-FR')]];
+  var F = fraisMergedFilters, fl = [['Mois', mois], ['Lignes exportées', L.items.length], ['Recherche', fraisMergedSearch || ''], ['Type d’avantage', F.type || 'tous'], ['Bulletin paie', F.bp || 'tous'], ['Swile', F.swile || 'tous'], ['Wellpass', F.wellpass || 'tous'], ['Crèches', F.creches || 'tous'], ['Lignes exceptionnelles', F.exc || 'toutes'], ['Gestionnaire RH', F.rh === 'clemence' ? 'Clémence (A-H)' : (F.rh === 'marie' ? 'Marie (I-Z)' : 'toutes')], ['Avec frais', F.avec_frais ? 'oui' : 'non'], ['Avec avantage', F.avec_avantage ? 'oui' : 'non'], ['Tri', fraisMergedSort.col ? (fraisMergedSort.col + ' ' + fraisMergedSort.dir) : 'aucun'], ['Exporté le', new Date().toLocaleString('fr-FR')]];
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(fl), 'Filtres appliqués');
   XLSX.writeFile(wb, 'Frais_avantages_' + mois + '.xlsx');
 }
@@ -19047,7 +19114,8 @@ function buildFraisMergedRow(it, cfg, coef) {
   var sepStyle = 'border-left:2px solid #DED7F7;';
 
   return '<tr data-deal-id="' + dealId + '" data-fp-id="' + (fpId || '') + '" data-av-id="' + (avId || '') + '" data-exc-group="' + (it.excGroup != null ? String(it.excGroup) : '') + '" style="' + trStyle + '">'
-    + '<td style="padding:10px 8px;font-weight:600;color:#1A1033;white-space:nowrap;">' + _fmEsc(it.prenomNom) + _sbBadge + excBadge + '</td>'
+    + '<td style="padding:10px 8px;font-weight:600;color:#1A1033;white-space:nowrap;">' + _fmEsc(it.deal ? (it.deal.prenom || '') : '') + '</td>'
+    + '<td style="padding:10px 8px;font-weight:600;color:#1A1033;white-space:nowrap;">' + _fmEsc(it.deal ? (it.deal.nom || '') : (it.prenomNom || '')) + _sbBadge + excBadge + '</td>'
     + '<td style="padding:10px 8px;text-align:right;"><input type="number" min="0" step="0.01" value="' + (m1 || '') + '" ' + on('montant_1', 'parseFloat(this.value)||0') + ' style="' + numStyle + '"></td>'
     + '<td style="padding:10px 8px;text-align:right;"><input type="number" min="0" step="0.01" value="' + (m2 || '') + '" ' + on('montant_2', 'parseFloat(this.value)||0') + ' style="' + numStyle + '"></td>'
     + '<td style="padding:10px 8px;text-align:right;"><input type="number" min="0" step="0.01" value="' + (m3 || '') + '" ' + on('montant_3', 'parseFloat(this.value)||0') + ' style="' + numStyle + '"></td>'
@@ -21366,7 +21434,7 @@ function confirmProlongationSimple(dealId) {
       type_avenant: 'Prolongation', motif: 'Prolongation',
       cdps_seven_client: deal.type_contrat_client || '',
       date_debut: ancienneDateFin || _prToday, date_fin: newDate,
-      type_contrat: deal.type_contrat || (deal.cp === 'CP' ? (parseInt(deal.rtt)>0 ? 'CDI CP RTT' : 'CDI CP') : 'CDI'),
+      type_contrat: deal.type_contrat || _contratFromSimOptions(deal.cp, deal.rtt, deal.contrat || 'CDI'),
       client: deal.entreprise || '', manager: deal.manager || '', poste: deal.poste || '',
       lieu_mission: deal.lieu_mission || deal.adresse_exec || '',
       tjm: deal.tjm || '', tjm_actuel: deal.tjm || '',
@@ -21690,6 +21758,12 @@ function _avmOnSimChange() {
         if (elTjm && (nf ? nf.tjm : s.tjm)) elTjm.value = (nf ? nf.tjm : s.tjm);
         if (elNouv && nouveauSal !== '' && nouveauSal != null) elNouv.value = nouveauSal;
         if (elAnc && ancienSal !== '' && ancienSal != null) elAnc.value = ancienSal;
+        // Type de contrat déduit des options CP / RTT de la simulation choisie (02/12/2026)
+        var elTc = document.getElementById('avm-type-contrat');
+        if (elTc) {
+          var _rw = (nf && nf._raw) ? nf._raw : { cp: s.cp, rtt: s.rtt };
+          _applyContratAuto(elTc, _rw.cp, _rw.rtt, (deal && (deal.type_contrat || deal.contrat)) || 'CDI');
+        }
       } catch(e2) {}
     }
   } catch(e) {}
@@ -23121,7 +23195,7 @@ function renderAvenantPopupBody(simTimestamp) {
       + '</div>';
     // Commercial du nouveau deal (par défaut : celui du placement d'origine)
     var _commList = (function(){ try { var l = getCustomLists(); return (l && l.commerciaux) || []; } catch(e){ return []; } })();
-    if (!_commList.length) _commList = ['Norman','David','Rayan','Esteban','Sacha','Farah','Joanne'];
+    if (!_commList.length) _commList = getCommerciauxList();
     if (deal.commercial && _commList.indexOf(deal.commercial) < 0) _commList = [deal.commercial].concat(_commList);
     html += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px;">'
       + '<div><label ' + _lbl + '>Commercial du nouveau deal <span style="color:#A8322A;">*</span></label>'
@@ -23172,8 +23246,12 @@ function renderAvenantPopupBody(simTimestamp) {
     +   '</select></div>'
     + '<div><label style="font-size:10px;color:#6B5E9C;font-weight:700;display:block;margin-bottom:3px;">Type de contrat <span style="font-weight:500;color:#9E94C4;">(pré-rempli depuis la simulation)</span></label>'
     +   '<select id="av-type-contrat" style="width:100%;padding:8px 11px;border:1.5px solid #E4E0FA;border-radius:7px;font-size:12px;box-sizing:border-box;font-family:inherit;background:#fff;">'
-    +     (function(){ var _r = newFrais && newFrais._raw ? newFrais._raw : {}; var _sug = (_r.cp === 'CP') ? ((parseInt(_r.rtt)||0) > 0 ? 'CDI CP RTT' : 'CDI CP') : 'CDI';
-             return ['','CDI','CDI CP','CDI CP RTT'].map(function(o){ return '<option value="' + o + '"' + (o === _sug ? ' selected' : '') + '>' + (o || '--') + '</option>'; }).join(''); })()
+    +     (function(){ var _r = newFrais && newFrais._raw ? newFrais._raw : {};
+             // Déduit des options CP / RTT de la nouvelle simulation ; base CDD si le contrat actuel est un CDD (02/12/2026)
+             var _base = (deal && (deal.type_contrat || deal.contrat)) || 'CDI';
+             var _sug = _contratFromSimOptions(_r.cp, _r.rtt, _base);
+             var _opts = ['','CDI','CDI CP','CDI CP RTT','CDD','CDD CP','CDD CP RTT'];
+             return _opts.map(function(o){ return '<option value="' + o + '"' + (o === _sug ? ' selected' : '') + '>' + (o || '--') + '</option>'; }).join(''); })()
     +   '</select></div>'
     + '<div style="grid-column:1/-1;"><label style="font-size:10px;color:#6B5E9C;font-weight:700;display:block;margin-bottom:3px;">Commentaires <span style="font-weight:500;color:#9E94C4;">(optionnel)</span></label>'
     +   '<textarea id="av-commentaires" rows="3" placeholder="Ex : Renégociation TJM accordée, signature prévue mi-mai" style="width:100%;padding:8px 11px;border:1.5px solid #E4E0FA;border-radius:7px;font-size:12px;box-sizing:border-box;font-family:inherit;resize:vertical;line-height:1.5;"></textarea></div>'
@@ -23193,6 +23271,12 @@ function renderAvenantPopupBody(simTimestamp) {
     + '</div>';
 
   body.innerHTML = html;
+  // Type de contrat : mémorise CP/RTT de la simu → si l'utilisateur choisit « CDI » ou « CDD » seul, la variante CP/RTT est complétée
+  try {
+    var _avTc = document.getElementById('av-type-contrat');
+    var _avRaw = newFrais && newFrais._raw ? newFrais._raw : {};
+    if (_avTc) _applyContratAuto(_avTc, _avRaw.cp, _avRaw.rtt, (deal && (deal.type_contrat || deal.contrat)) || 'CDI');
+  } catch(_e) {}
 }
 
 // ── Validation : crée l'avenant + met à jour le deal + envoie email ──
@@ -31148,7 +31232,7 @@ function buildCandFicheHTML(cand) {
     + selStatutPortage()
     + fld('Ville', cand.ville, 'ville')
     + fld('LinkedIn', cand.linkedin, 'linkedin')
-    + sel('Commercial référent', cand.commercial||'', 'commercial', ['','David','Rayan','Esteban','Sacha','Farah','Joanne','Norman'])
+    + sel('Commercial référent', cand.commercial||'', 'commercial', [''].concat(getCommerciauxList()))
     + (function(){
         var _i = (typeof _candSortieDureeInfo === 'function') ? _candSortieDureeInfo(cand) : { sortie:'\u2014', sortieColor:'#1A1033', duree:'\u2014' };
         var _lbl = 'font-size:10px;color:#6B5E9C;font-weight:700;display:block;margin-bottom:3px;text-transform:uppercase;letter-spacing:0.4px;';
@@ -35767,19 +35851,24 @@ var DEFAULT_LISTS = {
   origines: ['Réseau','LinkedIn','Job board','Recommandation','Autre'],
   types_contrat: ['CDI','CDD','Portage'],
   delais_paiement: ['30 jours','45 jours','60 jours','30 jours fin de mois'],
-  banques: ['CIC','CIC F','BRED','ABN']
+  banques: ['CIC','CIC F','BRED','ABN'],
+  commerciaux: ['Norman','David','Rayan','Esteban','Sacha','Farah','Joanne']  // 02/12/2026 : liste paramétrable (Paramètres → Listes)
 };
 var LIST_LABELS = {
   secteurs: "Secteurs d'activité",
   origines: 'Origines deals',
   types_contrat: 'Types de contrat',
   delais_paiement: 'Délais de paiement',
-  banques: 'Banques Seven'
+  banques: 'Banques Seven',
+  commerciaux: 'Commerciaux'
 };
 
 function getCustomLists() {
-  try { return JSON.parse(localStorage.getItem(CUSTOM_LISTS_KEY)||'null') || JSON.parse(JSON.stringify(DEFAULT_LISTS)); }
-  catch(e) { return JSON.parse(JSON.stringify(DEFAULT_LISTS)); }
+  var l;
+  try { l = JSON.parse(localStorage.getItem(CUSTOM_LISTS_KEY)||'null') || JSON.parse(JSON.stringify(DEFAULT_LISTS)); }
+  catch(e) { l = JSON.parse(JSON.stringify(DEFAULT_LISTS)); }
+  if (!Array.isArray(l.commerciaux) || !l.commerciaux.length) l.commerciaux = DEFAULT_LISTS.commerciaux.slice();  // 02/12/2026
+  return l;
 }
 function saveCustomLists(obj) {
   localStorage.setItem(CUSTOM_LISTS_KEY, JSON.stringify(obj));
@@ -35787,6 +35876,11 @@ function saveCustomLists(obj) {
   if (typeof odAutoSync === 'function') odAutoSync();
 }
 
+// 02/12/2026 — liste des commerciaux : Paramètres → Listes personnalisables → Commerciaux (repli : liste historique)
+function getCommerciauxList() {
+  try { var l = getCustomLists(); if (l && Array.isArray(l.commerciaux) && l.commerciaux.length) return l.commerciaux.slice(); } catch(e) {}
+  return ['Norman','David','Rayan','Esteban','Sacha','Farah','Joanne'];
+}
 function renderCustomLists() {
   var el = document.getElementById('custom-lists-container');
   if (!el) return;
@@ -35843,7 +35937,7 @@ function refreshCustomSelectOptions() {
     'pl-secteur': ['-- Sélectionner --'].concat(lists.secteurs),
     'pl-origine': ['-- Sélectionner --'].concat(origines),
     'source_origine': ['-- Sélectionner --'].concat(origines),
-    'pl-commercial': ['-- Sélectionner --'].concat(lists.commerciaux || ['Norman','David','Rayan','Esteban','Sacha','Farah','Joanne']),
+    'pl-commercial': ['-- Sélectionner --'].concat(getCommerciauxList()),
     'pl-contrat': ['-- Sélectionner --'].concat(lists.types_contrat),
     'pl-delai-paiement': ['-- Sélectionner --'].concat(lists.delais_paiement),
     'pl-banque': [''].concat(lists.banques)
@@ -35852,7 +35946,10 @@ function refreshCustomSelectOptions() {
     var sel = document.getElementById(id);
     if (!sel) return;
     var cur = sel.value;
-    sel.innerHTML = map[id].map(function(o) {
+    var opts = map[id].slice();
+    // Valeur courante absente de la liste paramétrée (ex. « CDD CP RTT » déduit de la simu) : on la conserve
+    if (cur && opts.indexOf(cur) < 0) opts.push(cur);
+    sel.innerHTML = opts.map(function(o) {
       var ov = (o === '-- Sélectionner --') ? '' : o;
       return '<option value="' + ov + '"' + (ov === cur ? ' selected' : '') + '>' + o + '</option>';
     }).join('');
@@ -37936,13 +38033,7 @@ function openTaskPopup() {
   modal.style.cssText = 'display:flex;position:fixed;inset:0;background:rgba(26,16,51,0.55);z-index:3200;align-items:center;justify-content:center;padding:20px;overflow-y:auto;';
 
   // Liste des commerciaux pour le dropdown : depuis les emails internes connus (clés)
-  var assignees = ['Norman','David','Rayan','Esteban','Sacha','Farah','Joanne','Clémence','Marie'];
-  if (typeof getCustomLists === 'function') {
-    var lists = getCustomLists();
-    if (lists.commerciaux && lists.commerciaux.length) {
-      assignees = lists.commerciaux.slice();
-    }
-  }
+  var assignees = getCommerciauxList().concat(['Clémence','Marie'].filter(function(x){ return getCommerciauxList().indexOf(x) < 0; }));  // 02/12/2026 : commerciaux paramétrables + RH
   var currentUser = getCurrentUserCommercial();
   var assigneeOpts = assignees.map(function(a){
     var sel = (currentUser && _sameCommercial(a, currentUser)) ? ' selected' : '';
