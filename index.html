@@ -3927,8 +3927,8 @@ window.addEventListener('DOMContentLoaded', () => {
   // ═══ VERSION DE L'APP ═══
   // Repère visible (bandeau OneDrive) + console, pour vérifier que tous les postes
   // tournent bien sur la MÊME version. À incrémenter à chaque déploiement.
-  window.APP_VERSION = 'v2026.07.12d';
-  window.APP_BUILD = 2026071204;  // numéro monotone (comparaison de versions) — incrémenter à chaque déploiement
+  window.APP_VERSION = 'v2026.07.12e';
+  window.APP_BUILD = 2026071205;  // numéro monotone (comparaison de versions) — incrémenter à chaque déploiement
   // Notification de nouvelle version : détection DIRECTE du déploiement (ETag/Last-Modified
   // du fichier servi par Netlify) + repli OneDrive. Ne dépend plus qu'un autre poste "publie".
   try {
@@ -18851,7 +18851,7 @@ function buildFraisMergedContent() {
   if (monthOptions.indexOf('value="' + mois + '"') < 0) monthOptions = '<option value="' + mois + '" selected>' + mois + '</option>' + monthOptions;
 
   var enfCol = _avantagesEnfantsColInfo();
-  var nbCols = 16 + (enfCol ? 1 : 0);  // 02/12/2026 : +1 colonne (Prénom / Nom séparés)
+  var nbCols = 17 + (enfCol ? 1 : 0);  // 02/12/2026 : +1 colonne (Prénom / Nom séparés)
   var emptyMsg = '';
   if (!items.length) emptyMsg = 'Aucun porté actif sur le mois sélectionné.';
   else if (!filteredItems.length) emptyMsg = 'Aucune ligne ne correspond aux filtres actifs.';
@@ -18922,15 +18922,16 @@ function buildFraisMergedContent() {
     +   (filtersActive ? '<button onclick="resetFraisMergedFilters()" style="margin-left:8px;padding:5px 12px;background:#fff;color:#E24B4A;border:1.5px solid #F5B5B5;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;">✕ Réinitialiser</button>' : '')
     + '</div>'
     + '<div style="background:#fff;border-radius:10px;overflow:hidden;border:1px solid #E4E0FA;overflow-x:auto;">'
-    +   '<table id="frais-merged-table" class="frais-merged-table" style="width:100%;border-collapse:collapse;font-size:12px;min-width:2050px;">'
+    +   '<table id="frais-merged-table" class="frais-merged-table" style="width:100%;border-collapse:collapse;font-size:12px;min-width:2250px;">'
     +     '<thead>'
     +       '<tr style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;">'
-    +         '<th colspan="7" style="padding:6px 8px;text-align:center;color:#1D4ED8;background:#E3ECFF;border-bottom:1px solid #D4DEFA;">💼 Frais Pro</th>'
+    +         '<th colspan="8" style="padding:6px 8px;text-align:center;color:#1D4ED8;background:#E3ECFF;border-bottom:1px solid #D4DEFA;">💼 Frais Pro</th>'
     +         '<th colspan="' + (9 + (enfCol ? 1 : 0)) + '" style="padding:6px 8px;text-align:center;color:#4B36EC;background:#EBE7FB;border-bottom:1px solid #DED7F7;">💰 Avantages Sociaux</th>'
     +       '</tr>'
     +       '<tr style="border-bottom:2px solid #E4E0FA;">'
     +         '<th onclick="setFraisMergedSort(\'prenom\')" style="' + thL + thFrais + 'cursor:pointer;user-select:none;" title="Trier par prénom (A→Z / Z→A)">Prénom' + sortArrow('prenom') + '</th>'
     +         '<th onclick="setFraisMergedSort(\'nom\')" style="' + thL + thFrais + 'cursor:pointer;user-select:none;" title="Trier par nom de famille (A→Z / Z→A)">Nom' + sortArrow('nom') + '</th>'
+    +         '<th style="' + thL + thFrais + '">E-mail</th>'
     +         '<th style="' + thR + thFrais + '">Montant 1 (€)</th>'
     +         '<th style="' + thR + thFrais + '">Montant 2 (€)</th>'
     +         '<th style="' + thR + thFrais + '">Montant 3 (€)</th>'
@@ -19020,7 +19021,7 @@ function exportFraisMergedExcel() {
   if (typeof XLSX === 'undefined') { alert('Librairie Excel non chargée : rechargez la page (F5) puis réessayez.'); return; }
   var coef = L.coef, mois = L.mois, enfCol = _avantagesEnfantsColInfo();
   var n = function(v){ var x = parseFloat(String(v == null ? '' : v).replace(',', '.')); return isNaN(x) ? 0 : x; };
-  var head = ['Prénom', 'Nom', 'Client', 'Commercial', 'Ligne', 'Frais montant 1 (€)', 'Frais montant 2 (€)', 'Frais montant 3 (€)', 'Frais total (€)', 'Frais ajustement (÷' + coef + ')']
+  var head = ['Prénom', 'Nom', 'E-mail', 'Client', 'Commercial', 'Ligne', 'Frais montant 1 (€)', 'Frais montant 2 (€)', 'Frais montant 3 (€)', 'Frais total (€)', 'Frais ajustement (÷' + coef + ')']
     .concat(enfCol ? [enfCol.label.replace('&lt;', '<')] : [])
     .concat(['Type d’avantage', 'Avantage montant (€)', 'Avantage ajustement (÷' + coef + ')', 'Wellpass (€)', 'Crèches (€)', 'Chargement Swile', 'Ajustement BP', 'Commentaire']);
   var aoa = [head];
@@ -19028,14 +19029,14 @@ function exportFraisMergedExcel() {
     var d = it.deal, fp = it.fp, av = it.av;
     var prenom = d ? (d.prenom || '') : '', nom = d ? (d.nom || '') : (it.prenomNom || '');
     var total = it.totalVal || 0, montant = it.montantVal || 0;
-    var row = [prenom, nom, d ? (d.entreprise || '') : '', d ? (d.commercial || '') : '', it.isExceptionnel ? 'Exceptionnelle' : 'Standard',
+    var row = [prenom, nom, _fmEmailPorte(d), d ? (d.entreprise || '') : '', d ? (d.commercial || '') : '', it.isExceptionnel ? 'Exceptionnelle' : 'Standard',
       fp ? n(fp.montant_1) : 0, fp ? n(fp.montant_2) : 0, fp ? n(fp.montant_3) : 0, Math.round(total * 100) / 100, coef > 0 ? Math.round(total / coef * 100) / 100 : 0];
     if (enfCol) { var nE = d ? _dealEnfantsInRange(d, enfCol.min, enfCol.max) : null; row.push(nE === null ? '' : nE); }
     row = row.concat([av ? (av.type_avantage || '') : '', Math.round(montant * 100) / 100, av ? n(av.montant_ajustement) : 0, _fmNum(av && av.wellpass), _fmNum(av && av.creches), (av && av.chargement_swile) || 'Non', _fmBpValue(fp, av) || '', _fmCommentValue(fp, av) || '']);
     aoa.push(row);
   });
   var ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = head.map(function(h, i){ return { wch: i === 2 || i === head.length - 1 ? 32 : (i === 0 || i === 1 ? 18 : 14) }; });
+  ws['!cols'] = head.map(function(h, i){ return { wch: i === 2 || i === 3 || i === head.length - 1 ? 32 : (i === 0 || i === 1 ? 18 : 14) }; });
   ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: aoa.length - 1, c: head.length - 1 } }) };
   var wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Frais et avantages');
@@ -19044,6 +19045,8 @@ function exportFraisMergedExcel() {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(fl), 'Filtres appliqués');
   XLSX.writeFile(wb, 'Frais_avantages_' + mois + '.xlsx');
 }
+// E-mail du porté pour le tableau Frais (04/12/2026) : e-mail réel du candidat en priorité
+function _fmEmailPorte(d) { return d ? String(d.email_candidat_reel || d.email || '').trim() : ''; }
 function buildFraisMergedRow(it, cfg, coef) {
   var deal = it.deal, fp = it.fp, av = it.av, isExc = it.isExceptionnel;
   var dealId = deal ? deal.id : ((fp && fp.deal_id) || (av && av.deal_id) || 0);
@@ -19117,6 +19120,7 @@ function buildFraisMergedRow(it, cfg, coef) {
   return '<tr data-deal-id="' + dealId + '" data-fp-id="' + (fpId || '') + '" data-av-id="' + (avId || '') + '" data-exc-group="' + (it.excGroup != null ? String(it.excGroup) : '') + '" style="' + trStyle + '">'
     + '<td style="padding:10px 8px;font-weight:600;color:#1A1033;white-space:nowrap;">' + _fmEsc(it.deal ? (it.deal.prenom || '') : '') + '</td>'
     + '<td style="padding:10px 8px;font-weight:600;color:#1A1033;white-space:nowrap;">' + _fmEsc(it.deal ? (it.deal.nom || '') : (it.prenomNom || '')) + _sbBadge + excBadge + '</td>'
+    + (function(){ var _em = _fmEmailPorte(it.deal); return '<td style="padding:10px 8px;color:#4B36EC;font-size:11.5px;white-space:nowrap;">' + (_em ? '<a href="mailto:' + _fmEsc(_em) + '" style="color:#4B36EC;text-decoration:none;">' + _fmEsc(_em) + '</a>' : '<span style="color:#B7ADD6;">—</span>') + '</td>'; })()
     + '<td style="padding:10px 8px;text-align:right;"><input type="number" min="0" step="0.01" value="' + (m1 || '') + '" ' + on('montant_1', 'parseFloat(this.value)||0') + ' style="' + numStyle + '"></td>'
     + '<td style="padding:10px 8px;text-align:right;"><input type="number" min="0" step="0.01" value="' + (m2 || '') + '" ' + on('montant_2', 'parseFloat(this.value)||0') + ' style="' + numStyle + '"></td>'
     + '<td style="padding:10px 8px;text-align:right;"><input type="number" min="0" step="0.01" value="' + (m3 || '') + '" ' + on('montant_3', 'parseFloat(this.value)||0') + ' style="' + numStyle + '"></td>'
