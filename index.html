@@ -2712,6 +2712,7 @@ function resetSimulateur() {
     brut: '',
     marge: '7',
     marge_affichee: '',
+    fg_reel: '',   // 07/12/2026 : champ masqué → doit être vidé, sinon la valeur d'une ancienne simu rouverte contamine les suivantes
     taux_impot: '0',
     // Frais
     km_aller: '0',
@@ -3927,8 +3928,8 @@ window.addEventListener('DOMContentLoaded', () => {
   // ═══ VERSION DE L'APP ═══
   // Repère visible (bandeau OneDrive) + console, pour vérifier que tous les postes
   // tournent bien sur la MÊME version. À incrémenter à chaque déploiement.
-  window.APP_VERSION = 'v2026.07.12e';
-  window.APP_BUILD = 2026071205;  // numéro monotone (comparaison de versions) — incrémenter à chaque déploiement
+  window.APP_VERSION = 'v2026.07.12f';
+  window.APP_BUILD = 2026071206;  // numéro monotone (comparaison de versions) — incrémenter à chaque déploiement
   // Notification de nouvelle version : détection DIRECTE du déploiement (ETag/Last-Modified
   // du fichier servi par Netlify) + repli OneDrive. Ne dépend plus qu'un autre poste "publie".
   try {
@@ -4382,7 +4383,8 @@ function getSimData() {
     tjm:           document.getElementById('tjm')   ? document.getElementById('tjm').value   : '',
     nb_jours:      document.getElementById('nb_jours') ? document.getElementById('nb_jours').value : '',
     marge:         document.getElementById('marge') ? document.getElementById('marge').value : '',
-    fg_reel:       document.getElementById('fg_reel') ? document.getElementById('fg_reel').value : '',
+    // 07/12/2026 : champ masqué → n'est repris QUE pour une simulation rouverte (qui porte son propre fg_reel) ; jamais pour une nouvelle simu
+    fg_reel:       (window._currentReopenedSimTs && document.getElementById('fg_reel')) ? document.getElementById('fg_reel').value : '',
     marge_affichee: (function() {
       var el = document.getElementById('marge_affichee');
       var v = el ? el.value.trim() : '';
@@ -6735,6 +6737,8 @@ function restoreSnapshot(snap) {
 
 
   window._isRestoring = true;
+  // 07/12/2026 : le champ « FG réel » est masqué → on le vide avant restauration (une simu sans fg_reel ne doit pas hériter de la précédente)
+  try { var _fgrEl = document.getElementById('fg_reel'); if (_fgrEl) _fgrEl.value = ''; } catch(_e) {}
 
   // Helper : écrit les champs texte/number + checkboxes depuis le snapshot
   function writeFieldsFromSnap() {
