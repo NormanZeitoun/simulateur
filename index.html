@@ -3928,8 +3928,8 @@ window.addEventListener('DOMContentLoaded', () => {
   // ═══ VERSION DE L'APP ═══
   // Repère visible (bandeau OneDrive) + console, pour vérifier que tous les postes
   // tournent bien sur la MÊME version. À incrémenter à chaque déploiement.
-  window.APP_VERSION = 'v2026.07.12f';
-  window.APP_BUILD = 2026071206;  // numéro monotone (comparaison de versions) — incrémenter à chaque déploiement
+  window.APP_VERSION = 'v2026.07.12g';
+  window.APP_BUILD = 2026071207;  // numéro monotone (comparaison de versions) — incrémenter à chaque déploiement
   // Notification de nouvelle version : détection DIRECTE du déploiement (ETag/Last-Modified
   // du fichier servi par Netlify) + repli OneDrive. Ne dépend plus qu'un autre poste "publie".
   try {
@@ -21436,17 +21436,22 @@ function confirmProlongationSimple(dealId) {
   try {
     // 25/11/2026 : salaire annuel brut CONTRAT des conditions en vigueur (dernier avenant avec simu, sinon simu du placement)
     var _prSalContrat = (function(){ try { var _h = getHistory(); var _la = (typeof _avLastSimAvenant === 'function') ? _avLastSimAvenant(deal) : null; var _sm = _la ? _h.find(function(x){ return String(x.timestamp) === String(_la.sim_ts); }) : null; if (!_sm && deal.sim_ts) _sm = _h.find(function(x){ return x.timestamp === deal.sim_ts; }); return _avSalaireContratFromSim(_sm) || ''; } catch(e) { return ''; } })();
+    // 15/12/2026 : la prolongation reprend les CONDITIONS EN VIGUEUR = dernier avenant avec simulation, sinon le placement.
+    var _prLa = (typeof _avLastSimAvenant === 'function') ? _avLastSimAvenant(deal) : null;
+    var _prV = function(k, fallback){ return (_prLa && _prLa[k] != null && String(_prLa[k]).trim() !== '') ? _prLa[k] : (fallback || ''); };
+    var _prTjm = _prV('tjm', deal.tjm);
     var _prAv = {
-      id: _prAvId, deal_id: deal.id, sim_ts: deal.sim_ts || null, mode: 'prolongation',
+      id: _prAvId, deal_id: deal.id, sim_ts: (_prLa && _prLa.sim_ts) || deal.sim_ts || null, mode: 'prolongation', prolongation_simple: true,
+      base_avenant_id: _prLa ? _prLa.id : null,
       date_demande: _prToday, date_avenant: _prToday,
       commercial: deal.commercial || '', prenom_porte: deal.prenom || '', nom_porte: deal.nom || '',
       type_avenant: 'Prolongation', motif: 'Prolongation',
-      cdps_seven_client: deal.type_contrat_client || '',
+      cdps_seven_client: _prV('cdps_seven_client', deal.type_contrat_client),
       date_debut: ancienneDateFin || _prToday, date_fin: newDate,
-      type_contrat: deal.type_contrat || _contratFromSimOptions(deal.cp, deal.rtt, deal.contrat || 'CDI'),
-      client: deal.entreprise || '', manager: deal.manager || '', poste: deal.poste || '',
-      lieu_mission: deal.lieu_mission || deal.adresse_exec || '',
-      tjm: deal.tjm || '', tjm_actuel: deal.tjm || '',
+      type_contrat: _prV('type_contrat', deal.type_contrat || _contratFromSimOptions(deal.cp, deal.rtt, deal.contrat || 'CDI')),
+      client: _prV('client', deal.entreprise), manager: _prV('manager', deal.manager), poste: _prV('poste', deal.poste),
+      lieu_mission: _prV('lieu_mission', deal.lieu_mission || deal.adresse_exec),
+      tjm: _prTjm, tjm_actuel: _prTjm,
       ancien_salaire: _prSalContrat || deal.salaire_annuel || '', new_salaire_annuel: _prSalContrat || deal.salaire_annuel || '',
       changement_frais: 'Non', _changed: {}, _old: {},
       etat_avenant_cdt: '', etat_av_cdps: '', avenant_cdt_signe: '', avenant_cdps_signe: '', modif_laya: '',
@@ -21461,7 +21466,7 @@ function confirmProlongationSimple(dealId) {
     type: 'prolongation_simple',
     avenant_id: _prAvId,
     date: dateAvenant || _prToday,
-    sim_ts: deal.sim_ts || null,  // SIMU active au moment de la prolongation simple
+    sim_ts: ((typeof _prLa !== 'undefined' && _prLa && _prLa.sim_ts) || deal.sim_ts || null),  // SIMU en vigueur (dernier avenant avec simu, sinon placement)
     ancienne_date_fin: ancienneDateFin,
     nouvelle_date_fin: newDate,
     commentaire: comment,
@@ -22924,10 +22929,17 @@ function _avExtractFraisFromSim(sim) {
 
 // Helper : comparer une nouvelle SIMU au placement (deal) actuel pour détecter les changements
 // Dernier avenant de la mission portant une simulation (base du comparatif « avant / après ») — 27/10/2026
+// 15/12/2026 — une « prolongation simple » (sans nouvelle simulation) ne change que la date de fin :
+// elle ne définit PAS de nouvelles conditions et ne doit donc jamais servir de base au suivant.
+function _avIsProlongSimple(a, deal) {
+  if (!a) return false;
+  if (a.prolongation_simple === true) return true;
+  try { return (deal && Array.isArray(deal.historique_prolongations) ? deal.historique_prolongations : []).some(function(h){ return h && h.type === 'prolongation_simple' && h.avenant_id === a.id; }); } catch(e) { return false; }
+}
 function _avLastSimAvenant(deal) {
   if (!deal) return null;
   var list = [];
-  try { list = getAvenants().filter(function(a){ return a && String(a.deal_id) === String(deal.id) && a.sim_ts != null && a.sim_ts !== '' && !a.migre_vers_deal_id && a.mode !== 'mission_parallele' && !(typeof isTombstoned === 'function' && isTombstoned('avenants', a.id)); }); } catch(e) {}
+  try { list = getAvenants().filter(function(a){ return a && String(a.deal_id) === String(deal.id) && a.sim_ts != null && a.sim_ts !== '' && !a.migre_vers_deal_id && a.mode !== 'mission_parallele' && !_avIsProlongSimple(a, deal) && !(typeof isTombstoned === 'function' && isTombstoned('avenants', a.id)); }); } catch(e) {}
   if (!list.length) return null;
   list.sort(function(x, y){ var sx = x.created_at || 0, sy = y.created_at || 0; if (sx !== sy) return sy - sx; return String(y.date_avenant || y.date_demande || '').localeCompare(String(x.date_avenant || x.date_demande || '')); });
   return list[0];
