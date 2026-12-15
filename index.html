@@ -3928,8 +3928,8 @@ window.addEventListener('DOMContentLoaded', () => {
   // ═══ VERSION DE L'APP ═══
   // Repère visible (bandeau OneDrive) + console, pour vérifier que tous les postes
   // tournent bien sur la MÊME version. À incrémenter à chaque déploiement.
-  window.APP_VERSION = 'v2026.07.12g';
-  window.APP_BUILD = 2026071207;  // numéro monotone (comparaison de versions) — incrémenter à chaque déploiement
+  window.APP_VERSION = 'v2026.07.13a';
+  window.APP_BUILD = 2026071301;  // numéro monotone (comparaison de versions) — incrémenter à chaque déploiement
   // Notification de nouvelle version : détection DIRECTE du déploiement (ETag/Last-Modified
   // du fichier servi par Netlify) + repli OneDrive. Ne dépend plus qu'un autre poste "publie".
   try {
@@ -8014,7 +8014,8 @@ var SYNC_ENTITIES = [
   { path: '/General/Seven Portage Simlateur/SP_Paiements_Global.json',         key: 'paiements',         label: 'Paiements',         merge: null, getData: null },
   { path: '/General/Seven Portage Simlateur/SP_VisitesMedicales_Global.json',  key: 'visites_medicales', label: 'Visites médicales', merge: null, getData: null },
   { path: '/General/Seven Portage Simlateur/SP_Salaires_Bloques_Global.json',  key: 'salaires_bloques',  label: 'Salaires bloqués',  merge: null, getData: null },
-  { path: '/General/Seven Portage Simlateur/SP_Salaires_Bloques_Exclusions_Global.json',  key: 'sb_exclusions',  label: 'Exclusions salaires bloqués',  merge: null, getData: null }
+  { path: '/General/Seven Portage Simlateur/SP_Salaires_Bloques_Exclusions_Global.json',  key: 'sb_exclusions',  label: 'Exclusions salaires bloqués',  merge: null, getData: null },
+  { path: '/General/Seven Portage Simlateur/SP_Reserves_Global.json',  key: 'reserves',  label: 'Réserves',  merge: null, getData: null }
 ];
 // Les merge/getData sont attachés au moment du 1er usage (après chargement complet du script,
 // car mergeHistorique etc. peuvent être définis plus loin dans le fichier)
@@ -8049,7 +8050,8 @@ function _initSyncEntities() {
     paiements: { merge: mergePaiements, getData: function(){ return {version:1,updated:new Date().toISOString(),paiements:getPaiements()}; } },
     visites_medicales: { merge: mergeVisitesMedicales, getData: function(){ return {version:1,updated:new Date().toISOString(),visites_medicales:getVisitesMedicales()}; } },
     salaires_bloques: { merge: mergeSalairesBloques, getData: function(){ return {version:1,updated:new Date().toISOString(),salaires_bloques:getSalairesBloques()}; } },
-    sb_exclusions: { merge: mergeSbExclusions, getData: function(){ return {version:1,updated:new Date().toISOString(),sb_exclusions:_sbGetExclusions()}; } }
+    sb_exclusions: { merge: mergeSbExclusions, getData: function(){ return {version:1,updated:new Date().toISOString(),sb_exclusions:_sbGetExclusions()}; } },
+    reserves: { merge: mergeReserves, getData: function(){ return {version:1,updated:new Date().toISOString(),reserves:getReserves()}; } }
   };
   SYNC_ENTITIES.forEach(function(ent) {
     if (!ent.merge && mapping[ent.key]) {
@@ -8496,7 +8498,7 @@ function showOneDriveDiagnostic() {
             try {
               var j = JSON.parse(txt);
               // Trouver le tableau principal
-              var arrFields = ['simulations','candidats','deals','clients','commissions','sortants','cooptations','avances','taches','demandes','avantages_sociaux','frais_pro','demarrages','jours_prestes','impayes','salaires_bloques','sb_exclusions'];
+              var arrFields = ['simulations','candidats','deals','clients','commissions','sortants','cooptations','avances','taches','demandes','avantages_sociaux','frais_pro','demarrages','jours_prestes','impayes','salaires_bloques','sb_exclusions','reserves'];
               for (var i = 0; i < arrFields.length; i++) {
                 if (Array.isArray(j[arrFields[i]])) { count = j[arrFields[i]].length; break; }
               }
@@ -15320,6 +15322,335 @@ function mainNavTo(section) {
   } catch(e) {}
 }
 
+// ═══════════════════════════════════════════════════════════
+// RÉSERVE (Suivi RH) — 15/12/2026
+// Réserve de chiffre d'affaires par consultant, saisie à la main.
+// Un MOUVEMENT = un ajout (ou un retrait) rattaché à un mois d'origine :
+//   • saisi en jours  → montant = TJM × jours
+//   • saisi en montant → jours = montant ÷ TJM (si le TJM est connu ; sinon montant seul)
+// Stockage : sp_reserves_v1 (tableau de mouvements) — synchronisé (SP_Reserves_Global.json).
+// ═══════════════════════════════════════════════════════════
+var RESERVES_KEY = 'sp_reserves_v1';
+var reserveFilters = { search: '', mois: '', commercial: '', client: '', solde: 'all' };
+var reserveSort = { key: 'nom', dir: 1 };
+var _reserveOpen = {};
+function getReserves() { try { var a = JSON.parse(localStorage.getItem(RESERVES_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch(e) { return []; } }
+function saveReserves(arr) { localStorage.setItem(RESERVES_KEY, JSON.stringify(arr || [])); if (typeof odAutoSync === 'function') odAutoSync(); }
+function mergeReserves(remote) {
+  if (!Array.isArray(remote)) return;
+  var byId = {};
+  getReserves().forEach(function(m){ if (m && m.id) byId[m.id] = m; });
+  remote.forEach(function(r){
+    if (!r || !r.id) return;
+    if (typeof isActiveTombstone === 'function' ? isActiveTombstone('reserves', r.id, r.updated_at || 0) : (typeof isTombstoned === 'function' && isTombstoned('reserves', r.id))) return;
+    var cur = byId[r.id];
+    if (!cur || (r.updated_at || 0) > (cur.updated_at || 0)) byId[r.id] = r;
+  });
+  var out = Object.keys(byId).map(function(k){ return byId[k]; }).filter(function(m){ return !(typeof isTombstoned === 'function' && isTombstoned('reserves', m.id)); });
+  localStorage.setItem(RESERVES_KEY, JSON.stringify(out));   // écriture directe : pas de odAutoSync pendant un merge
+  if (currentRHSubTab === 'reserve' && document.getElementById('reserve-container') && !document.getElementById('reserve-modal')) { try { renderReserve(); } catch(e) {} }
+}
+function _rsvNum(v) { if (typeof v === 'number') return isFinite(v) ? v : 0; var n = parseFloat(String(v == null ? '' : v).replace(/\s| |€/g, '').replace(',', '.')); return isFinite(n) ? n : 0; }
+function _rsvR2(n) { return Math.round((n + Number.EPSILON) * 100) / 100; }
+function _rsvEur(n) { return (Math.round(n * 100) / 100).toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' €'; }
+function _rsvJ(n) { return (Math.round(n * 100) / 100).toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + ' j'; }
+function _rsvEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+function _rsvNorm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
+function _rsvKey(m) { var e = String(m.email || '').trim().toLowerCase(); return e ? 'e:' + e : 'n:' + _rsvNorm(m.prenom) + '|' + _rsvNorm(m.nom); }
+function _rsvMoisLabel(ym) { if (!/^\d{4}-\d{2}$/.test(String(ym || ''))) return ym || '—'; var M = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre']; return M[parseInt(ym.slice(5), 10) - 1] + ' ' + ym.slice(0, 4); }
+function _rsvSigne(m) { return m.type === 'retrait' ? -1 : 1; }
+// TJM en vigueur d'un placement : dernier avenant avec simulation, sinon le placement
+function _rsvTjmDeal(d) { try { var la = (typeof _avLastSimAvenant === 'function') ? _avLastSimAvenant(d) : null; var t = la && _rsvNum(la.tjm) > 0 ? la.tjm : d.tjm; return _rsvNum(t); } catch(e) { return _rsvNum(d && d.tjm); } }
+// Calcul d'un mouvement : renvoie { jours, montant } (jours peut être null = montant seul)
+function _rsvCompute(mode, jours, tjm, montant) {
+  jours = _rsvNum(jours); tjm = _rsvNum(tjm); montant = _rsvNum(montant);
+  if (mode === 'montant') return { montant: _rsvR2(montant), jours: tjm > 0 ? _rsvR2(montant / tjm) : null };
+  return { jours: _rsvR2(jours), montant: _rsvR2(jours * tjm) };
+}
+// Regroupement par consultant (les filtres mois s'appliquent aux mouvements)
+function _rsvGroups() {
+  var f = reserveFilters, groups = {};
+  getReserves().forEach(function(m){
+    if (!m || !m.id) return;
+    var k = _rsvKey(m);
+    var g = groups[k] || (groups[k] = { key: k, prenom: '', nom: '', email: '', tel: '', client: '', commercial: '', tjm: 0, mvts: [], all: 0, last: 0 });
+    g.all++;
+    if ((m.updated_at || 0) >= g.last) { g.last = m.updated_at || 0; g.prenom = m.prenom || g.prenom; g.nom = m.nom || g.nom; g.email = m.email || g.email; g.tel = m.tel || g.tel; g.client = m.client || g.client; g.commercial = m.commercial || g.commercial; if (_rsvNum(m.tjm) > 0) g.tjm = _rsvNum(m.tjm); }
+    if (f.mois && m.mois !== f.mois) return;
+    g.mvts.push(m);
+  });
+  var list = Object.keys(groups).map(function(k){ var g = groups[k]; g.jours = 0; g.montant = 0; g.sansJours = false;
+    g.mvts.forEach(function(m){ var s = _rsvSigne(m); g.montant += s * _rsvNum(m.montant); if (m.jours == null || m.jours === '') g.sansJours = true; else g.jours += s * _rsvNum(m.jours); });
+    g.montant = _rsvR2(g.montant); g.jours = _rsvR2(g.jours);
+    g.mvts.sort(function(a, b){ return String(a.mois || '').localeCompare(String(b.mois || '')) || (a.created_at || 0) - (b.created_at || 0); });
+    return g; });
+  var q = _rsvNorm(f.search);
+  list = list.filter(function(g){
+    if (f.mois && !g.mvts.length) return false;
+    if (f.commercial && g.commercial !== f.commercial) return false;
+    if (f.client && g.client !== f.client) return false;
+    if (f.solde === 'positif' && !(g.montant > 0.005)) return false;
+    if (f.solde === 'zero' && Math.abs(g.montant) > 0.005) return false;
+    if (q && _rsvNorm([g.prenom, g.nom, g.email, g.tel, g.client, g.commercial].join(' ')).indexOf(q) < 0) return false;
+    return true;
+  });
+  var sk = reserveSort.key, sd = reserveSort.dir;
+  list.sort(function(a, b){
+    var va = a[sk], vb = b[sk];
+    if (sk === 'montant' || sk === 'jours' || sk === 'tjm') return ((va || 0) - (vb || 0)) * sd;
+    return String(va || '').localeCompare(String(vb || ''), 'fr', { sensitivity: 'base' }) * sd || String(a.prenom || '').localeCompare(String(b.prenom || ''), 'fr', { sensitivity: 'base' });
+  });
+  return list;
+}
+function showReserveView() {
+  document.querySelectorAll('.tab-btn').forEach(function(b){ b.classList.remove('active'); });
+  ['tab-mission','tab-frais','tab-cotisations','tab-params','tab-deals','tab-candidats','tab-clients','tab-historique','tab-taches','tab-commissions','tab-dashboard'].forEach(function(id){ var el = document.getElementById(id); if (el) el.style.display = 'none'; });
+  var tab = document.getElementById('tab-deals'); if (!tab) return;
+  tab.style.display = 'block';
+  var tabs = document.querySelector('.tabs'); if (tabs) tabs.style.display = 'none';
+  var pr = document.querySelector('.panel-right'); if (pr) pr.style.display = 'none';
+  var app = document.querySelector('.app'); if (app) app.style.gridTemplateColumns = '1fr';
+  setDealsOriginalVisible(false);
+  injectRHSubNav();
+  var c = document.getElementById('reserve-container');
+  if (!c) { c = document.createElement('div'); c.id = 'reserve-container'; tab.appendChild(c); }
+  c.style.display = 'block';
+  var ph = document.getElementById('rh-placeholder'); if (ph) ph.style.display = 'none';
+  renderReserve();
+}
+function setReserveFilter(k, v) { reserveFilters[k] = v; renderReserve(k === 'search'); }
+function resetReserveFilters() { reserveFilters = { search: '', mois: '', commercial: '', client: '', solde: 'all' }; renderReserve(); }
+function setReserveSort(k) { if (reserveSort.key === k) reserveSort.dir = -reserveSort.dir; else { reserveSort.key = k; reserveSort.dir = (k === 'montant' || k === 'jours') ? -1 : 1; } renderReserve(); }
+function toggleReserveRow(k) { _reserveOpen[k] = !_reserveOpen[k]; renderReserve(); }
+function _rsvClientLink(name) {
+  var n = _rsvEsc(name || '—'); if (!name) return n;
+  try { var k = _rsvNorm(name); var cl = getClients().find(function(c){ return c && !c._deleted && _rsvNorm(c.nom || c.entreprise || c.name) === k; });
+    if (cl && cl.id != null) return '<a href="#" onclick="event.preventDefault();event.stopPropagation();mainNavTo(\'clients\');setTimeout(function(){openClientPage(' + JSON.stringify(cl.id).replace(/"/g, '&quot;') + ');},150);return false;" title="Ouvrir la fiche client" style="color:#7343EE;font-weight:600;text-decoration:none;">' + n + '</a>'; } catch(e) {}
+  return n;
+}
+function _rsvCandLink(g, txt) {
+  var t = _rsvEsc(txt || '—');
+  return '<a href="#" data-email="' + _rsvEsc(g.email) + '" data-nom="' + _rsvEsc(((g.prenom || '') + ' ' + (g.nom || '')).trim()) + '" onclick="event.preventDefault();event.stopPropagation();openCandidatByEmail(this.dataset.email,this.dataset.nom);return false;" title="Ouvrir la fiche du consultant" style="color:#1E1650;font-weight:700;text-decoration:none;border-bottom:1px dotted #B7ADD6;">' + t + '</a>';
+}
+function renderReserve(keepFocus) {
+  var c = document.getElementById('reserve-container'); if (!c) return;
+  var f = reserveFilters, all = getReserves(), list = _rsvGroups();
+  var tot = 0, totJ = 0, nMv = 0; list.forEach(function(g){ tot += g.montant; totJ += g.jours; nMv += g.mvts.length; });
+  var moisSet = {}, comSet = {}, cliSet = {};
+  all.forEach(function(m){ if (m.mois) moisSet[m.mois] = 1; if (m.commercial) comSet[m.commercial] = 1; if (m.client) cliSet[m.client] = 1; });
+  var opt = function(v, l, cur){ return '<option value="' + _rsvEsc(v) + '"' + (String(cur) === String(v) ? ' selected' : '') + '>' + _rsvEsc(l) + '</option>'; };
+  var selSt = 'padding:8px 10px;border:1.5px solid #E4E0FA;border-radius:8px;font-size:12px;font-family:inherit;color:#1E1650;background:#fff;';
+  var card = function(lbl, val, sub, col){ return '<div style="flex:1;min-width:170px;background:#fff;border:1.5px solid #E4E0FA;border-radius:12px;padding:14px 16px;">'
+    + '<div style="font-size:11px;font-weight:700;color:#6B5E9C;text-transform:uppercase;letter-spacing:.4px;">' + lbl + '</div>'
+    + '<div style="font-size:24px;font-weight:800;color:' + (col || '#1E1650') + ';margin-top:4px;">' + val + '</div>'
+    + (sub ? '<div style="font-size:11px;color:#8B80B5;margin-top:2px;">' + sub + '</div>' : '') + '</div>'; };
+  var filtre = (f.search || f.mois || f.commercial || f.client || f.solde !== 'all');
+  var html = '<div style="padding:4px 2px 24px;">'
+    + '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px;">'
+    +   '<div><div style="font-size:18px;font-weight:800;color:#1E1650;">💰 Réserve des consultants</div>'
+    +   '<div style="font-size:12px;color:#6B5E9C;margin-top:2px;">Chiffre d\'affaires en réserve à provisionner — TJM × jours, ou montant saisi directement.</div></div>'
+    +   '<div style="display:flex;gap:8px;">'
+    +     '<button onclick="exportReserveExcel()" style="padding:9px 14px;background:#fff;color:#4B36EC;border:1.5px solid #D9D4F5;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;">📥 Export Excel (' + list.length + ')</button>'
+    +     '<button onclick="openReserveModal()" style="padding:9px 16px;background:linear-gradient(135deg,#4B36EC,#7343EE);color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;">+ Ajouter à la réserve</button>'
+    +   '</div></div>'
+    + '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px;">'
+    +   card('Réserve totale' + (filtre ? ' (filtrée)' : ''), _rsvEur(tot), 'CA à provisionner', '#4B36EC')
+    +   card('Jours en réserve', _rsvJ(totJ), 'hors montants saisis sans jours')
+    +   card('Consultants', String(list.length), nMv + ' mouvement' + (nMv > 1 ? 's' : ''))
+    + '</div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#F7F5FF;border:1.5px solid #E4E0FA;border-radius:10px;padding:10px 12px;margin-bottom:12px;">'
+    +   '<input id="reserve-search" type="text" value="' + _rsvEsc(f.search) + '" placeholder="🔍 Nom, prénom, e-mail, client…" oninput="setReserveFilter(\'search\',this.value)" style="' + selSt + 'flex:1;min-width:200px;">'
+    +   '<select onchange="setReserveFilter(\'mois\',this.value)" style="' + selSt + '">' + opt('', 'Tous les mois d\'origine', f.mois) + Object.keys(moisSet).sort().reverse().map(function(m){ return opt(m, _rsvMoisLabel(m), f.mois); }).join('') + '</select>'
+    +   '<select onchange="setReserveFilter(\'commercial\',this.value)" style="' + selSt + '">' + opt('', 'Tous commerciaux', f.commercial) + Object.keys(comSet).sort().map(function(m){ return opt(m, m, f.commercial); }).join('') + '</select>'
+    +   '<select onchange="setReserveFilter(\'client\',this.value)" style="' + selSt + 'max-width:200px;">' + opt('', 'Tous clients', f.client) + Object.keys(cliSet).sort(function(a, b){ return a.localeCompare(b, 'fr', { sensitivity: 'base' }); }).map(function(m){ return opt(m, m, f.client); }).join('') + '</select>'
+    +   '<select onchange="setReserveFilter(\'solde\',this.value)" style="' + selSt + '">' + opt('all', 'Tous les soldes', f.solde) + opt('positif', 'Réserve disponible', f.solde) + opt('zero', 'Réserve à zéro', f.solde) + '</select>'
+    +   (filtre ? '<button onclick="resetReserveFilters()" style="padding:8px 12px;background:#fff;color:#E24B4A;border:1.5px solid #FECACA;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;">↻ Réinitialiser</button>' : '')
+    + '</div>';
+  var th = function(lbl, k, right){ var ar = reserveSort.key === k ? (reserveSort.dir > 0 ? ' ▲' : ' ▼') : ''; return '<th' + (k ? ' onclick="setReserveSort(\'' + k + '\')"' : '') + ' style="padding:11px 10px;text-align:' + (right ? 'right' : 'left') + ';font-size:11px;font-weight:700;color:#fff;white-space:nowrap;' + (k ? 'cursor:pointer;' : '') + '">' + lbl + ar + '</th>'; };
+  html += '<div style="background:#fff;border:1.5px solid #E4E0FA;border-radius:12px;overflow-x:auto;">'
+    + '<table id="reserve-table" style="width:100%;border-collapse:collapse;font-size:12.5px;min-width:1100px;">'
+    + '<thead><tr style="background:linear-gradient(135deg,#4B36EC,#7343EE);">' + th('', '') + th('Prénom', 'prenom') + th('Nom', 'nom') + th('E-mail', 'email') + th('Téléphone', '') + th('Client', 'client') + th('Commercial', 'commercial') + th('TJM', 'tjm', 1) + th('Jours', 'jours', 1) + th('Réserve (CA)', 'montant', 1) + th('', '') + '</tr></thead><tbody>';
+  if (!list.length) {
+    html += '<tr><td colspan="11" style="padding:38px 16px;text-align:center;color:#8B80B5;">' + (all.length ? 'Aucun consultant ne correspond aux filtres.' : 'Aucune réserve enregistrée. Cliquez sur « + Ajouter à la réserve » pour commencer.') + '</td></tr>';
+  }
+  list.forEach(function(g, i){
+    var open = !!_reserveOpen[g.key], kq = _rsvEsc(g.key);
+    var td = 'padding:10px;border-top:1px solid #F0EDFB;vertical-align:middle;';
+    html += '<tr data-rsv-key="' + kq + '" style="background:' + (open ? '#F7F5FF' : (i % 2 ? '#FCFBFF' : '#fff')) + ';">'
+      + '<td style="' + td + 'width:28px;cursor:pointer;color:#7343EE;font-size:11px;" data-k="' + kq + '" onclick="toggleReserveRow(this.dataset.k)" title="Voir le détail par mois">' + (open ? '▼' : '▶') + '</td>'
+      + '<td style="' + td + '">' + _rsvCandLink(g, g.prenom) + '</td>'
+      + '<td style="' + td + '">' + _rsvCandLink(g, g.nom) + '</td>'
+      + '<td style="' + td + 'font-size:11.5px;">' + (g.email ? '<a href="mailto:' + _rsvEsc(g.email) + '" style="color:#4B36EC;text-decoration:none;">' + _rsvEsc(g.email) + '</a>' : '<span style="color:#B7ADD6;">—</span>') + '</td>'
+      + '<td style="' + td + 'white-space:nowrap;">' + (g.tel ? '<a href="tel:' + _rsvEsc(String(g.tel).replace(/\s/g, '')) + '" style="color:#1E1650;text-decoration:none;">' + _rsvEsc(g.tel) + '</a>' : '<span style="color:#B7ADD6;">—</span>') + '</td>'
+      + '<td style="' + td + '">' + _rsvClientLink(g.client) + '</td>'
+      + '<td style="' + td + 'color:#6B5E9C;">' + _rsvEsc(g.commercial || '—') + '</td>'
+      + '<td style="' + td + 'text-align:right;white-space:nowrap;">' + (g.tjm ? _rsvEur(g.tjm) : '<span style="color:#B7ADD6;">—</span>') + '</td>'
+      + '<td style="' + td + 'text-align:right;white-space:nowrap;">' + _rsvJ(g.jours) + (g.sansJours ? ' <span title="Une partie de la réserve a été saisie en montant, sans nombre de jours" style="color:#BA7517;">*</span>' : '') + '</td>'
+      + '<td style="' + td + 'text-align:right;white-space:nowrap;font-weight:800;color:' + (g.montant > 0.005 ? '#4B36EC' : (g.montant < -0.005 ? '#E24B4A' : '#8B80B5')) + ';">' + _rsvEur(g.montant) + '</td>'
+      + '<td style="' + td + 'text-align:right;white-space:nowrap;"><button data-k="' + kq + '" onclick="openReserveModal(null,this.dataset.k)" title="Ajouter des jours ou un montant pour ce consultant" style="padding:5px 10px;background:#EFECFF;color:#4B36EC;border:1.5px solid #D9D4F5;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;">+ Ajouter</button></td>'
+      + '</tr>';
+    if (open) {
+      html += '<tr><td colspan="11" style="padding:0 14px 14px 38px;background:#F7F5FF;border-top:none;"><table style="width:100%;border-collapse:collapse;font-size:12px;background:#fff;border:1px solid #E4E0FA;border-radius:8px;overflow:hidden;">'
+        + '<tr style="background:#EFECFF;color:#4B36EC;font-weight:700;"><td style="padding:7px 10px;">Mois d\'origine</td><td>Mouvement</td><td style="text-align:right;">Jours</td><td style="text-align:right;">TJM</td><td style="text-align:right;">Montant (CA)</td><td style="padding-left:14px;">Saisie</td><td>Commentaire</td><td style="padding-right:10px;text-align:right;">Saisi par</td><td></td></tr>';
+      g.mvts.forEach(function(m){
+        var ret = m.type === 'retrait', sg = ret ? '− ' : '+ ';
+        html += '<tr style="border-top:1px solid #F0EDFB;"><td style="padding:7px 10px;font-weight:600;color:#1E1650;">' + _rsvEsc(_rsvMoisLabel(m.mois)) + '</td>'
+          + '<td><span style="display:inline-block;padding:2px 9px;border-radius:10px;font-size:11px;font-weight:700;background:' + (ret ? '#FDE2E2' : '#E2F5EA') + ';color:' + (ret ? '#A32D2D' : '#0F6E56') + ';">' + (ret ? 'Retrait' : 'Ajout') + '</span></td>'
+          + '<td style="text-align:right;white-space:nowrap;">' + ((m.jours == null || m.jours === '') ? '<span style="color:#B7ADD6;">—</span>' : sg + _rsvJ(_rsvNum(m.jours))) + '</td>'
+          + '<td style="text-align:right;white-space:nowrap;">' + (_rsvNum(m.tjm) ? _rsvEur(_rsvNum(m.tjm)) : '<span style="color:#B7ADD6;">—</span>') + '</td>'
+          + '<td style="text-align:right;white-space:nowrap;font-weight:700;color:' + (ret ? '#A32D2D' : '#0F6E56') + ';">' + sg + _rsvEur(_rsvNum(m.montant)) + '</td>'
+          + '<td style="padding-left:14px;color:#6B5E9C;">' + (m.mode === 'montant' ? 'en montant' : 'en jours') + '</td>'
+          + '<td style="color:#6B5E9C;max-width:260px;">' + _rsvEsc(m.commentaire || '') + '</td>'
+          + '<td style="padding-right:10px;text-align:right;color:#8B80B5;white-space:nowrap;">' + _rsvEsc(m.created_by || '') + (m.created_at ? ' · ' + new Date(m.created_at).toLocaleDateString('fr-FR') : '') + '</td>'
+          + '<td style="white-space:nowrap;padding-right:8px;text-align:right;"><button data-id="' + _rsvEsc(m.id) + '" onclick="openReserveModal(this.dataset.id)" title="Modifier" style="padding:3px 7px;background:#fff;border:1px solid #D9D4F5;border-radius:5px;cursor:pointer;font-size:11px;">✏️</button> '
+          + '<button data-id="' + _rsvEsc(m.id) + '" onclick="deleteReserveMvt(this.dataset.id)" title="Supprimer" style="padding:3px 7px;background:#FFF5F5;border:1px solid #FECACA;border-radius:5px;cursor:pointer;font-size:11px;">🗑</button></td></tr>';
+      });
+      html += '</table></td></tr>';
+    }
+  });
+  if (list.length) html += '<tr style="background:#EFECFF;"><td colspan="8" style="padding:11px 10px;font-weight:800;color:#1E1650;text-align:right;">TOTAL' + (filtre ? ' (filtré)' : '') + '</td><td style="padding:11px 10px;text-align:right;font-weight:800;color:#1E1650;white-space:nowrap;">' + _rsvJ(totJ) + '</td><td style="padding:11px 10px;text-align:right;font-weight:800;color:#4B36EC;white-space:nowrap;">' + _rsvEur(tot) + '</td><td></td></tr>';
+  html += '</tbody></table></div></div>';
+  c.innerHTML = html;
+  window._reserveLast = { list: list, total: _rsvR2(tot), jours: _rsvR2(totJ) };
+  if (keepFocus) { var s = document.getElementById('reserve-search'); if (s) { s.focus(); try { s.setSelectionRange(s.value.length, s.value.length); } catch(e) {} } }
+}
+// ── Saisie d'un mouvement ──
+function _rsvConsultantOptions() {
+  var seen = {}, out = [];
+  try { getDeals().forEach(function(d){
+    if (!d || d.etat === 'Annulé') return;
+    var k = (d.email || '').toLowerCase() || _rsvNorm(d.prenom) + '|' + _rsvNorm(d.nom);
+    var actif = d.etat !== 'Sorti des effectifs' && d.etat !== 'Fin de mission';
+    if (seen[k] && (!actif || seen[k].actif)) return;
+    seen[k] = { actif: actif, label: ((d.prenom || '') + ' ' + (d.nom || '')).trim() + ' — ' + (d.entreprise || '') + (actif ? '' : ' (sorti)'), d: d };
+  }); } catch(e) {}
+  Object.keys(seen).forEach(function(k){ out.push(seen[k]); });
+  out.sort(function(a, b){ return a.label.localeCompare(b.label, 'fr', { sensitivity: 'base' }); });
+  return out;
+}
+function openReserveModal(mvtId, groupKey) {
+  var old = document.getElementById('reserve-modal'); if (old) old.remove();
+  var m = mvtId ? getReserves().find(function(x){ return x.id === mvtId; }) : null;
+  var g = null; if (!m && groupKey) { g = _rsvGroups().filter(function(x){ return x.key === groupKey; })[0] || null; if (!g) { var sv = reserveFilters; reserveFilters = { search: '', mois: '', commercial: '', client: '', solde: 'all' }; g = _rsvGroups().filter(function(x){ return x.key === groupKey; })[0] || null; reserveFilters = sv; } }
+  var src = m || g || {};
+  var now = new Date(), ymNow = now.getFullYear() + '-' + ('0' + (now.getMonth() + 1)).slice(-2);
+  window._rsvOpts = _rsvConsultantOptions();
+  var inp = 'width:100%;box-sizing:border-box;padding:9px 11px;border:1.5px solid #E4E0FA;border-radius:8px;font-size:13px;font-family:inherit;color:#1E1650;background:#fff;';
+  var lab = 'display:block;font-size:11px;font-weight:700;color:#6B5E9C;margin-bottom:4px;text-transform:uppercase;letter-spacing:.3px;';
+  var fld = function(l, id, v, type, extra){ return '<div><label style="' + lab + '">' + l + '</label><input id="' + id + '" type="' + (type || 'text') + '" value="' + _rsvEsc(v == null ? '' : v) + '" ' + (extra || '') + ' style="' + inp + '"></div>'; };
+  var mode = m ? (m.mode || 'jours') : 'jours';
+  var modal = document.createElement('div'); modal.id = 'reserve-modal';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(30,22,80,.45);z-index:10050;display:flex;align-items:center;justify-content:center;padding:20px;';
+  modal.innerHTML = '<div style="background:#fff;border-radius:14px;width:680px;max-width:100%;max-height:92vh;overflow:auto;box-shadow:0 20px 60px rgba(30,22,80,.3);">'
+    + '<div style="background:linear-gradient(135deg,#4B36EC,#7343EE);color:#fff;padding:16px 20px;border-radius:14px 14px 0 0;font-size:15px;font-weight:800;">💰 ' + (m ? 'Modifier le mouvement' : 'Ajouter à la réserve') + '</div>'
+    + '<div style="padding:18px 20px;">'
+    + (m ? '' : '<div style="margin-bottom:12px;"><label style="' + lab + '">Choisir un consultant du CRM (facultatif)</label><input id="rsv-pick" list="rsv-pick-list" placeholder="Tapez un nom… ou remplissez les champs à la main" oninput="_rsvPickConsultant(this.value)" style="' + inp + '"><datalist id="rsv-pick-list">' + window._rsvOpts.map(function(o){ return '<option value="' + _rsvEsc(o.label) + '">'; }).join('') + '</datalist></div>')
+    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">'
+    +   fld('Prénom', 'rsv-prenom', src.prenom) + fld('Nom', 'rsv-nom', src.nom)
+    +   fld('E-mail', 'rsv-email', src.email, 'email') + fld('Téléphone', 'rsv-tel', src.tel)
+    +   fld('Client', 'rsv-client', src.client) + fld('Commercial', 'rsv-commercial', src.commercial)
+    + '</div>'
+    + '<div style="height:1px;background:#F0EDFB;margin:16px 0;"></div>'
+    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">'
+    +   '<div><label style="' + lab + '">Mouvement</label><select id="rsv-type" style="' + inp + '"><option value="ajout"' + (!m || m.type !== 'retrait' ? ' selected' : '') + '>Ajout à la réserve</option><option value="retrait"' + (m && m.type === 'retrait' ? ' selected' : '') + '>Retrait (réserve utilisée)</option></select></div>'
+    +   fld('Mois d\'origine', 'rsv-mois', (m && m.mois) || ymNow, 'month')
+    + '</div>'
+    + '<div style="display:flex;gap:8px;margin:14px 0 10px;">'
+    +   '<button id="rsv-mode-jours" onclick="_rsvSetMode(\'jours\')" style="flex:1;padding:9px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;">Je saisis des jours</button>'
+    +   '<button id="rsv-mode-montant" onclick="_rsvSetMode(\'montant\')" style="flex:1;padding:9px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;">Je saisis un montant</button>'
+    + '</div>'
+    + '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">'
+    +   fld('Nombre de jours', 'rsv-jours', m && m.jours != null ? m.jours : '', 'number', 'step="0.5" min="0" oninput="_rsvRecalc()"')
+    +   fld('TJM (€)', 'rsv-tjm', _rsvNum(src.tjm) || '', 'number', 'step="0.01" min="0" oninput="_rsvRecalc()"')
+    +   fld('Montant CA (€)', 'rsv-montant', m ? m.montant : '', 'number', 'step="0.01" min="0" oninput="_rsvRecalc()"')
+    + '</div>'
+    + '<div id="rsv-calc" style="margin-top:10px;padding:10px 12px;background:#F7F5FF;border:1.5px solid #E4E0FA;border-radius:8px;font-size:12.5px;color:#1E1650;"></div>'
+    + '<div style="margin-top:12px;"><label style="' + lab + '">Commentaire</label><input id="rsv-comment" type="text" value="' + _rsvEsc(m ? m.commentaire : '') + '" style="' + inp + '"></div>'
+    + '<div id="rsv-err" style="display:none;margin-top:10px;padding:9px 12px;background:#FFF5F5;border:1.5px solid #FECACA;border-radius:8px;color:#A32D2D;font-size:12px;font-weight:600;"></div>'
+    + '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">'
+    +   '<button onclick="document.getElementById(\'reserve-modal\').remove()" style="padding:10px 16px;background:#fff;color:#6B5E9C;border:1.5px solid #E4E0FA;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;">Annuler</button>'
+    +   '<button onclick="saveReserveMvt(' + (m ? '\'' + _rsvEsc(m.id) + '\'' : 'null') + ')" style="padding:10px 18px;background:linear-gradient(135deg,#4B36EC,#7343EE);color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;">✓ Enregistrer</button>'
+    + '</div></div></div>';
+  document.body.appendChild(modal);
+  _rsvSetMode(mode);
+}
+function _rsvPickConsultant(label) {
+  var o = (window._rsvOpts || []).filter(function(x){ return x.label === label; })[0]; if (!o) return;
+  var d = o.d, set = function(id, v){ var e = document.getElementById(id); if (e) e.value = v == null ? '' : v; };
+  set('rsv-prenom', d.prenom); set('rsv-nom', d.nom); set('rsv-email', d.email_candidat_reel || d.email); set('rsv-tel', d.tel);
+  set('rsv-client', d.entreprise); set('rsv-commercial', d.commercial);
+  var t = _rsvTjmDeal(d); if (t > 0) set('rsv-tjm', t);
+  _rsvRecalc();
+}
+function _rsvSetMode(mode) {
+  window._rsvMode = mode;
+  var on = 'background:linear-gradient(135deg,#4B36EC,#7343EE);color:#fff;border:1.5px solid #4B36EC;', off = 'background:#fff;color:#6B5E9C;border:1.5px solid #E4E0FA;';
+  var base = 'flex:1;padding:9px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;';
+  var bj = document.getElementById('rsv-mode-jours'), bm = document.getElementById('rsv-mode-montant');
+  if (bj) bj.style.cssText = base + (mode === 'jours' ? on : off); if (bm) bm.style.cssText = base + (mode === 'montant' ? on : off);
+  var j = document.getElementById('rsv-jours'), mt = document.getElementById('rsv-montant');
+  if (j) { j.readOnly = (mode === 'montant'); j.style.background = (mode === 'montant') ? '#F4F2FB' : '#fff'; }
+  if (mt) { mt.readOnly = (mode === 'jours'); mt.style.background = (mode === 'jours') ? '#F4F2FB' : '#fff'; }
+  _rsvRecalc();
+}
+function _rsvRecalc() {
+  var g = function(id){ var e = document.getElementById(id); return e ? e.value : ''; };
+  var mode = window._rsvMode || 'jours', tjm = _rsvNum(g('rsv-tjm')), box = document.getElementById('rsv-calc');
+  var r = _rsvCompute(mode, g('rsv-jours'), tjm, g('rsv-montant'));
+  if (mode === 'jours') { var em = document.getElementById('rsv-montant'); if (em) em.value = (g('rsv-jours') !== '' && tjm > 0) ? r.montant : ''; }
+  else { var ej = document.getElementById('rsv-jours'); if (ej) ej.value = (r.jours != null && g('rsv-montant') !== '') ? r.jours : ''; }
+  if (!box) return;
+  if (mode === 'jours') box.innerHTML = (g('rsv-jours') !== '' && tjm > 0) ? '<b>' + _rsvJ(r.jours) + '</b> × <b>' + _rsvEur(tjm) + '</b> = <b style="color:#4B36EC;">' + _rsvEur(r.montant) + '</b> de CA en réserve' : 'Saisissez le nombre de jours et le TJM : le montant se calcule tout seul.';
+  else box.innerHTML = g('rsv-montant') === '' ? 'Saisissez le montant de CA. Si le TJM est renseigné, le nombre de jours se calcule tout seul.' : (r.jours != null ? '<b style="color:#4B36EC;">' + _rsvEur(r.montant) + '</b> ÷ <b>' + _rsvEur(tjm) + '</b> = <b>' + _rsvJ(r.jours) + '</b>' : '<b style="color:#4B36EC;">' + _rsvEur(r.montant) + '</b> de CA en réserve, sans nombre de jours (TJM non renseigné).');
+}
+function saveReserveMvt(mvtId) {
+  var g = function(id){ var e = document.getElementById(id); return e ? String(e.value).trim() : ''; };
+  var err = function(t){ var e = document.getElementById('rsv-err'); if (e) { e.textContent = t; e.style.display = 'block'; } };
+  var mode = window._rsvMode || 'jours', tjm = _rsvNum(g('rsv-tjm'));
+  if (!g('rsv-prenom') && !g('rsv-nom')) return err('Indiquez au moins le nom ou le prénom du consultant.');
+  if (!/^\d{4}-\d{2}$/.test(g('rsv-mois'))) return err('Indiquez le mois d\'origine.');
+  if (mode === 'jours') { if (!(_rsvNum(g('rsv-jours')) > 0)) return err('Indiquez un nombre de jours supérieur à zéro.'); if (!(tjm > 0)) return err('Indiquez le TJM pour calculer le montant.'); }
+  else if (!(_rsvNum(g('rsv-montant')) > 0)) return err('Indiquez un montant supérieur à zéro.');
+  var r = _rsvCompute(mode, g('rsv-jours'), tjm, g('rsv-montant'));
+  var all = getReserves(), now = Date.now(), who = (typeof _getCurrentUserName === 'function') ? _getCurrentUserName() : '';
+  var m = mvtId ? all.find(function(x){ return x.id === mvtId; }) : null;
+  if (!m) { m = { id: 'rsv_' + now + '_' + Math.floor(Math.random() * 9999), created_at: now, created_by: who }; all.push(m); }
+  else { m.updated_by = who; }
+  m.prenom = g('rsv-prenom'); m.nom = g('rsv-nom'); m.email = g('rsv-email').toLowerCase(); m.tel = g('rsv-tel'); m.client = g('rsv-client'); m.commercial = g('rsv-commercial');
+  m.type = g('rsv-type') === 'retrait' ? 'retrait' : 'ajout'; m.mois = g('rsv-mois'); m.mode = mode;
+  m.tjm = tjm > 0 ? tjm : null; m.jours = r.jours; m.montant = r.montant; m.commentaire = g('rsv-comment'); m.updated_at = now;
+  saveReserves(all);
+  _reserveOpen[_rsvKey(m)] = true;
+  var md = document.getElementById('reserve-modal'); if (md) md.remove();
+  renderReserve();
+  if (typeof showNotifToast === 'function') showNotifToast('✓ Réserve enregistrée');
+}
+function deleteReserveMvt(id) {
+  var all = getReserves(), m = all.find(function(x){ return x.id === id; }); if (!m) return;
+  if (!confirm('Supprimer ce mouvement ?\n\n' + ((m.prenom || '') + ' ' + (m.nom || '')).trim() + ' — ' + _rsvMoisLabel(m.mois) + ' — ' + (m.type === 'retrait' ? '− ' : '+ ') + _rsvEur(_rsvNum(m.montant)))) return;
+  saveReserves(all.filter(function(x){ return x.id !== id; }));
+  if (typeof addTombstone === 'function') addTombstone('reserves', id);
+  renderReserve();
+}
+function exportReserveExcel() {
+  if (typeof XLSX === 'undefined') { alert('Export Excel indisponible (bibliothèque non chargée).'); return; }
+  var list = _rsvGroups();
+  var s1 = [['Prénom', 'Nom', 'E-mail', 'Téléphone', 'Client', 'Commercial', 'TJM', 'Jours en réserve', 'Réserve (CA)']];
+  var s2 = [['Prénom', 'Nom', 'E-mail', 'Client', 'Commercial', 'Mois d\'origine', 'Mouvement', 'Jours', 'TJM', 'Montant (CA)', 'Saisie', 'Commentaire', 'Saisi par', 'Saisi le']];
+  var tot = 0, totJ = 0;
+  list.forEach(function(g){
+    tot += g.montant; totJ += g.jours;
+    s1.push([g.prenom, g.nom, g.email, g.tel, g.client, g.commercial, g.tjm || '', g.jours, g.montant]);
+    g.mvts.forEach(function(m){ var s = _rsvSigne(m); s2.push([m.prenom, m.nom, m.email, m.client, m.commercial, m.mois, m.type === 'retrait' ? 'Retrait' : 'Ajout', (m.jours == null || m.jours === '') ? '' : s * _rsvNum(m.jours), _rsvNum(m.tjm) || '', s * _rsvNum(m.montant), m.mode === 'montant' ? 'en montant' : 'en jours', m.commentaire || '', m.created_by || '', m.created_at ? new Date(m.created_at).toLocaleDateString('fr-FR') : '']); });
+  });
+  s1.push(['TOTAL', '', '', '', '', '', '', _rsvR2(totJ), _rsvR2(tot)]);
+  var wb = XLSX.utils.book_new();
+  var w1 = XLSX.utils.aoa_to_sheet(s1); w1['!cols'] = [18, 20, 32, 16, 28, 14, 10, 16, 16].map(function(w){ return { wch: w }; });
+  var w2 = XLSX.utils.aoa_to_sheet(s2); w2['!cols'] = [18, 20, 32, 28, 14, 14, 12, 10, 10, 14, 12, 34, 14, 12].map(function(w){ return { wch: w }; });
+  XLSX.utils.book_append_sheet(wb, w1, 'Réserve par consultant'); XLSX.utils.book_append_sheet(wb, w2, 'Mouvements');
+  XLSX.writeFile(wb, 'Reserve_consultants_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+}
+
 // ── Suivi RH : hub avec sous-onglets (Tableau deals, Avenants, Sortants, Avances, Cooptation) ──
 var currentRHSubTab = 'deals';
 var RH_SUBTABS = [
@@ -15331,6 +15662,7 @@ var RH_SUBTABS = [
   { key: 'sortants',     label: 'Sortants',          icon: '\u{1F6AA}', ready: true  },
   { key: 'avances',      label: 'Avances',           icon: '\u{1F4B6}', ready: true  },
   { key: 'frais',        label: 'Frais',             icon: '\u{1F4C4}', ready: true  },
+  { key: 'reserve',      label: 'Réserve',           icon: '\u{1F4B0}', ready: true  },
   { key: 'comptes_act',  label: 'Comptes d\'activité', icon: '\u{1F4CA}', ready: true  },
   { key: 'impayes',      label: 'Impayés',           icon: '\u{1F4B3}', ready: true  },
   { key: 'salaires_bloques', label: 'Salaires bloqu\u00e9s', icon: '\u{1F512}', ready: true  },
@@ -15349,6 +15681,8 @@ function showRHSection(subtab) {
     showProlongationView();
   } else if (subtab === 'frais') {
     showFraisView();
+  } else if (subtab === 'reserve') {
+    showReserveView();
   } else if (subtab === 'sortants') {
     showSortantsView();
   } else if (subtab === 'avances') {
@@ -30796,7 +31130,7 @@ function setDealsOriginalVisible(visible) {
   if (!tab) return;
   // Tous les enfants directs qui ne sont ni la sub-nav ni les conteneurs de sous-sections RH
   Array.prototype.forEach.call(tab.children, function(child) {
-    if (child.id === 'rh-subnav' || child.id === 'rh-placeholder' || child.id === 'rh-content-container' || child.id === 'sortants-container' || child.id === 'cooptations-container' || child.id === 'avances-container' || child.id === 'prolongation-container' || child.id === 'frais-container') return;
+    if (child.id === 'rh-subnav' || child.id === 'rh-placeholder' || child.id === 'rh-content-container' || child.id === 'sortants-container' || child.id === 'cooptations-container' || child.id === 'avances-container' || child.id === 'prolongation-container' || child.id === 'frais-container' || child.id === 'reserve-container') return;
     child.style.display = visible ? '' : 'none';
   });
   // Masquer toutes les sous-sections RH systématiquement.
@@ -30812,6 +31146,8 @@ function setDealsOriginalVisible(visible) {
   if (pc) pc.style.display = 'none';
   var fc = document.getElementById('frais-container');
   if (fc) fc.style.display = 'none';
+  var rsvc = document.getElementById('reserve-container');
+  if (rsvc) rsvc.style.display = 'none';
   var rc = document.getElementById('rh-content-container');
   if (rc) rc.style.display = 'none';
 }
