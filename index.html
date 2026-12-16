@@ -3928,8 +3928,8 @@ window.addEventListener('DOMContentLoaded', () => {
   // ═══ VERSION DE L'APP ═══
   // Repère visible (bandeau OneDrive) + console, pour vérifier que tous les postes
   // tournent bien sur la MÊME version. À incrémenter à chaque déploiement.
-  window.APP_VERSION = 'v2026.07.13c';
-  window.APP_BUILD = 2026071303;  // numéro monotone (comparaison de versions) — incrémenter à chaque déploiement
+  window.APP_VERSION = 'v2026.07.13d';
+  window.APP_BUILD = 2026071304;  // numéro monotone (comparaison de versions) — incrémenter à chaque déploiement
   // Notification de nouvelle version : détection DIRECTE du déploiement (ETag/Last-Modified
   // du fichier servi par Netlify) + repli OneDrive. Ne dépend plus qu'un autre poste "publie".
   try {
@@ -15381,6 +15381,13 @@ function _rsvCompute(mode, jours, tjm, montant, fg, cout) {
   var m2 = _rsvR2(jours * tjm);
   return { jours: _rsvR2(jours), montant: m2, cout_global: _rsvCoutFromCA(m2, fg) };
 }
+// GARDE-FOU (15/12/2026) : solde disponible d'un consultant, tous mois confondus, hors filtres.
+// `exclId` = mouvement en cours de modification (ignoré) ; renvoie { ca, cout }.
+function _rsvSolde(key, exclId, list) {
+  var ca = 0, cg = 0;
+  (list || getReserves()).forEach(function(m){ if (!m || !m.id || m.id === exclId || _rsvKey(m) !== key) return; var s = _rsvSigne(m); ca += s * _rsvNum(m.montant); cg += s * _rsvCoutOf(m); });
+  return { ca: _rsvR2(ca), cout: _rsvR2(cg) };
+}
 // Regroupement par consultant (les filtres mois s'appliquent aux mouvements)
 function _rsvGroups() {
   var f = reserveFilters, groups = {};
@@ -15550,6 +15557,7 @@ function _rsvConsultantOptions() {
 function openReserveModal(mvtId, groupKey) {
   var old = document.getElementById('reserve-modal'); if (old) old.remove();
   var m = mvtId ? getReserves().find(function(x){ return x.id === mvtId; }) : null;
+  window._rsvEditId = m ? m.id : null;
   var g = null; if (!m && groupKey) { g = _rsvGroups().filter(function(x){ return x.key === groupKey; })[0] || null; if (!g) { var sv = reserveFilters; reserveFilters = { search: '', mois: '', commercial: '', client: '', solde: 'all' }; g = _rsvGroups().filter(function(x){ return x.key === groupKey; })[0] || null; reserveFilters = sv; } }
   var src = m || g || {};
   var now = new Date(), ymNow = now.getFullYear() + '-' + ('0' + (now.getMonth() + 1)).slice(-2);
@@ -15571,7 +15579,7 @@ function openReserveModal(mvtId, groupKey) {
     + '</div>'
     + '<div style="height:1px;background:#F0EDFB;margin:16px 0;"></div>'
     + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">'
-    +   '<div><label style="' + lab + '">Mouvement</label><select id="rsv-type" style="' + inp + '"><option value="ajout"' + (!m || m.type !== 'retrait' ? ' selected' : '') + '>Ajout à la réserve</option><option value="retrait"' + (m && m.type === 'retrait' ? ' selected' : '') + '>Retrait (réserve utilisée)</option></select></div>'
+    +   '<div><label style="' + lab + '">Mouvement</label><select id="rsv-type" onchange="_rsvRecalc()" style="' + inp + '"><option value="ajout"' + (!m || m.type !== 'retrait' ? ' selected' : '') + '>Ajout à la réserve</option><option value="retrait"' + (m && m.type === 'retrait' ? ' selected' : '') + '>Retrait (réserve utilisée)</option></select></div>'
     +   fld('Mois d\'origine', 'rsv-mois', (m && m.mois) || ymNow, 'month')
     + '</div>'
     + '<div style="display:flex;gap:8px;margin:14px 0 10px;">'
@@ -15586,6 +15594,7 @@ function openReserveModal(mvtId, groupKey) {
     +   fld('Montant CA (€)', 'rsv-montant', m ? m.montant : '', 'number', 'step="0.01" min="0" oninput="_rsvRecalc()"')
     +   fld('Coût global (€)', 'rsv-cout', m ? _rsvCoutOf(m) : '', 'number', 'step="0.01" min="0" oninput="_rsvRecalc()"')
     + '</div>'
+    + '<div id="rsv-dispo" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;font-size:12.5px;font-weight:600;"></div>'
     + '<div id="rsv-calc" style="margin-top:10px;padding:10px 12px;background:#F7F5FF;border:1.5px solid #E4E0FA;border-radius:8px;font-size:12.5px;color:#1E1650;"></div>'
     + '<div style="margin-top:12px;"><label style="' + lab + '">Commentaire</label><input id="rsv-comment" type="text" value="' + _rsvEsc(m ? m.commentaire : '') + '" style="' + inp + '"></div>'
     + '<div id="rsv-err" style="display:none;margin-top:10px;padding:9px 12px;background:#FFF5F5;border:1.5px solid #FECACA;border-radius:8px;color:#A32D2D;font-size:12px;font-weight:600;"></div>'
@@ -15623,6 +15632,22 @@ function _rsvRecalc() {
   if (mode !== 'jours') set('rsv-jours', (saisi && r.jours != null) ? r.jours : '');
   if (mode !== 'montant') set('rsv-montant', saisi ? r.montant : '');
   if (mode !== 'cout') set('rsv-cout', saisi ? r.cout_global : '');
+  // Garde-fou : réserve disponible du consultant et contrôle du retrait
+  try {
+    var dv = document.getElementById('rsv-dispo');
+    if (dv) {
+      var kk = _rsvKey({ email: g('rsv-email'), prenom: g('rsv-prenom'), nom: g('rsv-nom') });
+      var sd = _rsvSolde(kk, window._rsvEditId), ret = g('rsv-type') === 'retrait';
+      var connu = getReserves().some(function(x){ return x && x.id !== window._rsvEditId && _rsvKey(x) === kk; });
+      if (!ret && !connu) dv.style.display = 'none';
+      else {
+        var trop = ret && saisi && (r.montant > sd.ca + 0.005 || r.cout_global > sd.cout + 0.005);
+        dv.style.display = 'block';
+        dv.style.background = trop ? '#FFF5F5' : '#EAF7F0'; dv.style.border = '1.5px solid ' + (trop ? '#FECACA' : '#BFE5D0'); dv.style.color = trop ? '#A32D2D' : '#0F6E56';
+        dv.innerHTML = 'Réserve disponible pour ce consultant : <b>' + _rsvEur(sd.ca) + '</b> de CA · <b>' + _rsvEur(sd.cout) + '</b> de coût global' + (trop ? '<br>\u26D4 Ce retrait dépasse la réserve disponible : il ne pourra pas être enregistré.' : '');
+      }
+    }
+  } catch(e) {}
   if (!box) return;
   // 15/12/2026 : le détail du taux (frais de gestion + charges hors bulletin) n'est PAS affiché — seul le résultat l'est.
   if (!saisi) { box.innerHTML = mode === 'jours' ? 'Saisissez le nombre de jours et le TJM : le CA et le coût global se calculent tout seuls.' : (mode === 'montant' ? 'Saisissez le CA : le coût global se calcule, et le nombre de jours aussi si le TJM est renseigné.' : 'Saisissez le coût global : le CA se recalcule, et le nombre de jours aussi si le TJM est renseigné.'); return; }
@@ -15643,6 +15668,16 @@ function saveReserveMvt(mvtId) {
   if (fg < 0 || fg + RESERVE_HB_PCT >= 100) return err('Le taux de frais de gestion n\'est pas valide.');
   var r = _rsvCompute(mode, g('rsv-jours'), tjm, g('rsv-montant'), fg, g('rsv-cout'));
   var all = getReserves(), now = Date.now(), who = (typeof _getCurrentUserName === 'function') ? _getCurrentUserName() : '';
+  // GARDE-FOU : après l'enregistrement, la réserve du consultant ne peut pas devenir négative
+  // (retrait supérieur au disponible, ou ajout existant réduit en dessous de ce qui a déjà été retiré).
+  var _gKey = _rsvKey({ email: g('rsv-email').toLowerCase(), prenom: g('rsv-prenom'), nom: g('rsv-nom') });
+  var _gSd = _rsvSolde(_gKey, mvtId || null, all), _gSg = (g('rsv-type') === 'retrait') ? -1 : 1;
+  if (_gSd.ca + _gSg * r.montant < -0.005 || _gSd.cout + _gSg * r.cout_global < -0.005) {
+    return err(_gSg < 0
+      ? 'Retrait impossible : il dépasse la réserve disponible de ce consultant (' + _rsvEur(Math.max(0, _gSd.ca)) + ' de CA, ' + _rsvEur(Math.max(0, _gSd.cout)) + ' de coût global).'
+      : 'Modification impossible : la réserve de ce consultant deviendrait négative, des retraits ont déjà été enregistrés dessus.');
+  }
+  if (mvtId) { var _gOld = all.find(function(x){ return x.id === mvtId; }); if (_gOld && _rsvKey(_gOld) !== _gKey) { var _gO = _rsvSolde(_rsvKey(_gOld), mvtId, all); if (_gO.ca < -0.005 || _gO.cout < -0.005) return err('Modification impossible : en changeant de consultant, la réserve de l\'ancien consultant deviendrait négative.'); } }
   var m = mvtId ? all.find(function(x){ return x.id === mvtId; }) : null;
   if (!m) { m = { id: 'rsv_' + now + '_' + Math.floor(Math.random() * 9999), created_at: now, created_by: who }; all.push(m); }
   else { m.updated_by = who; }
@@ -15657,6 +15692,8 @@ function saveReserveMvt(mvtId) {
 }
 function deleteReserveMvt(id) {
   var all = getReserves(), m = all.find(function(x){ return x.id === id; }); if (!m) return;
+  // GARDE-FOU : on ne supprime pas un ajout si des retraits ont déjà consommé cette réserve
+  if (m.type !== 'retrait') { var sdDel = _rsvSolde(_rsvKey(m), id, all); if (sdDel.ca < -0.005 || sdDel.cout < -0.005) { alert('Suppression impossible : la réserve de ce consultant deviendrait négative.\nDes retraits ont déjà été enregistrés sur cet ajout. Supprimez ou réduisez d\'abord les retraits.'); return; } }
   if (!confirm('Supprimer ce mouvement ?\n\n' + ((m.prenom || '') + ' ' + (m.nom || '')).trim() + ' — ' + _rsvMoisLabel(m.mois) + ' — ' + (m.type === 'retrait' ? '− ' : '+ ') + _rsvEur(_rsvNum(m.montant)))) return;
   saveReserves(all.filter(function(x){ return x.id !== id; }));
   if (typeof addTombstone === 'function') addTombstone('reserves', id);
